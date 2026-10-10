@@ -1,0 +1,28 @@
+digraph Overview {
+ graph [rankdir=TB, bgcolor="#F8FAFC", pad="0.4", nodesep="0.5", ranksep="0.55", splines=polyline, fontname="DejaVu Sans", fontsize=24, fontcolor="#0F172A", labelloc=t, label="CampusOps\nHow campus complaints and maintenance are handled"];
+ node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=15, fontcolor="#0F172A", margin="0.22,0.18", width=3.2, color="#CBD5E1", penwidth=1.4];
+ edge [color="#64748B", penwidth=1.7, arrowsize=0.8, fontname="DejaVu Sans", fontsize=11, fontcolor="#475569"];
+ people [label="WHO USES IT?\nStudents / staff report problems\nEngineers and technicians handle work\nFacility managers oversee progress", fillcolor="#E0F2FE", color="#7DD3FC"];
+ report [label="1. REPORT A PROBLEM\nDescribe the issue and location\nAttach a photo if useful\nReceive a tracking number", fillcolor="#DBEAFE", color="#93C5FD"];
+ priority [label="2. DECIDE WHAT NEEDS ATTENTION\nCritical / Urgent / Normal\nConsider safety, place and time\nStaff review uncertain cases", fillcolor="#EDE9FE", color="#C4B5FD"];
+ assign [label="3. SEND TO THE RIGHT TEAM\nMatch location and type of work\nNotify the responsible engineer\nSet response and resolution deadlines", fillcolor="#EDE9FE", color="#C4B5FD"];
+ {rank=same; report; priority; assign;}
+ people -> priority [style=invis];
+ report -> priority -> assign;
+ act [label="4. HANDLE AND UPDATE\nEngineer acknowledges the task\nTechnician records progress\nRepair details and findings saved", fillcolor="#DCFCE7", color="#86EFAC"];
+ verify [label="5. CONFIRM RESOLUTION\nReporter checks the outcome\nClose under the agreed policy\nReopen if the issue remains", fillcolor="#DCFCE7", color="#86EFAC"];
+ history [label="6. KEEP THE COMPLETE RECORD\nWho acted, what was done, when\nEach complaint remains traceable\nRepeated issues can be reviewed", fillcolor="#DCFCE7", color="#86EFAC"];
+ {rank=same; history; verify; act;}
+ history -> verify -> act [style=invis];
+ assign -> act;
+ act -> verify -> history [constraint=false];
+ oversight [label="IF ACTION IS DELAYED\nReminder → Backup → Supervisor\nUrgent and overdue cases stay visible", fillcolor="#FFE4E6", color="#FDA4AF"];
+ maintenance [label="PLAN MAINTENANCE\nSchedule inspections and servicing\nReview repeatedly reported problems\nCreate tasks for the same work process", fillcolor="#FEF3C7", color="#FCD34D"];
+ management [label="WHAT MANAGEMENT SEES\nPending, urgent and overdue work\nResponse times and repeat issues\nMaintenance due and periodic reports", fillcolor="#FEF3C7", color="#FCD34D"];
+ {rank=same; maintenance; management; oversight;}
+ history -> maintenance [label="recorded repeat issues"];
+ verify -> management [label="progress and records"];
+ act -> oversight [label="missed deadline"];
+ footer [shape=plaintext, fontsize=13, fontcolor="#475569", label="One shared portal • People report and update • Every action is recorded\nScheduled maintenance joins the same assignment and tracking process\nWorks without sensor readings; does not measure energy or predict equipment failure"];
+ maintenance -> footer [style=invis]; management -> footer [style=invis]; oversight -> footer [style=invis];
+}

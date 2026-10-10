@@ -1,0 +1,44 @@
+ID,Work item,Planned weeks,Owner track,Depends on,Release,Acceptance check
+P01,Agree roles and pilot categories/locations,1,Shared,,M1,Seed pilot and role action matrix documented
+P02,Define workflow and deadline/closure policies,1,Backend,P01,M1,Ordinary critical unassigned and reopened cases traceable
+P03,Agree stack repository and API contracts,1,Shared,P02,M1,One selected stack and initial schemas documented
+F01,Bootstrap application database and development services,2,Backend,P03,M1,Fresh environment starts with documented commands
+F02,Accounts roles and scoped access helpers,2,Backend,F01,M1,Role and record access checks pass
+F03,Locations seed data and five role accounts,2,Backend,F02,M1,Repeatable seed produces usable pilot records
+F04,Responsive layout and authenticated navigation,2,Frontend,F02,M1,Each role sees its allowed navigation
+C01,Complaint incident and work order schema,3,Backend,F03;P02,M2,Submission records and relationships are consistent
+C02,Complaint intake API with safe retry,3,Backend,C01,M2,Retry creates one report and one initial work order
+C03,Protected attachment upload/read,3,Backend,F02;C01,M2,Invalid uploads rejected and other reporters denied access
+C04,Reporter form list and detail screens,3,Frontend,C02;C03;F04,M2,Location complaint succeeds without asset selection
+C05,Staff queue and manual assignment,3-4,Backend,C01;F02,M2,Coordinator assigns only valid responsible staff
+C06,Staff task page and action controls,4,Frontend,C05;F04,M2,Staff can complete assigned actions on phone-width view
+C07,Transactional transitions and audit log,4,Backend,C05;P02,M2,Illegal and stale transitions fail without losing history
+C08,Resolution verification and reopening,5,Backend,C07,M2,Reporter confirmation and disputed resolution handled
+C09,Verification and timeline screens,5,Frontend,C08;C06,M2,Internal notes hidden and full user journey works
+T01,Reviewed priority rules and reason records,6,Backend,C07,M3,Expected example priorities and versioned reasons recorded
+T02,Owner lookup fallback and review queues,6,Backend,T01;F03,M3,Missing or conflicting owner stays visible for review
+T03,Priority override and review UI,6,Frontend,T02;C06,M3,Override records reason and permitted actor
+A01,Deadlines with priority-change policy,7,Backend,T01;P02,M3,Deadlines preserve history and reassignment does not reset them
+A02,Durable notification outbox and in-app events,7,Automation,A01;C07,M3,Database commit retains outgoing events during broker failure
+A03,Email adapter attempts and retries,7,Automation,A02,M3,Failed delivery remains visible and retryable
+A04,Overdue sweeps and unique escalation events,7-8,Automation,A01;A02,M3,Clock advance and restart produce one logical escalation
+V01,My work manager attention and filtered counts,8,Frontend,T02;A04;C09,M3,Queues reconcile with database and show overdue items
+V02,MVP acceptance demonstration,8,Shared,V01;A03;T03,M3,Ordinary critical unassigned overdue and reopened journeys pass
+M01,Asset schema inventory preview and history,9,Backend,V02,M4,Import errors reported and history survives asset updates
+M02,Asset history screens,9,Frontend,M01,M4,Recorded service facts shown without physical health claims
+M03,Maintenance schedules occurrences and checklists,10,Automation,M01;A02,M4,Each due occurrence produces one task with snapshot checklist
+M04,Maintenance calendar checklist and verification UI,10,Frontend,M03;C08,M4,Inspection completed and linked repair created
+I01,Reviewed incident linking and merge reconciliation,11,Backend,M01;C08;A01,M4,Reports and ownership/deadlines retained through merge
+I02,Duplicate suggestions and incident linking screen,11,Frontend,I01,M4,Uncertain matches require staff review
+I03,Distinct-incident recurrence and review flags,11,Automation,I01;M03,M4,Many reports of one incident are not multiple failures
+R01,Metric definitions and query fixtures,12,Automation,I03;A04,M5,Expected fixture values match each defined metric
+R02,Management charts filters and maintenance summaries,12,Frontend,R01;M04,M5,Counts separate complaints incidents and maintenance tasks
+R03,Asynchronous exports and scheduled report runs,12,Automation,R01;A02,M5,Authorised user receives reproducible period report
+N01,Collect and review complaint labels,3-12,Shared,C02,Conditional,Data provenance reviewer and ambiguity notes retained
+N02,Rule baseline and incident-aware evaluation split,13,Automation,N01;T01,Conditional,No related incident/paraphrase leaks across evaluation splits
+N03,Optional text model evaluation and gated integration,13,Automation,N02,Conditional,Representative held-out evidence or explicit non-deployment decision
+Q01,Restart outage concurrency and access verification,14,Shared,R03;I02;M04,M6,No lost events duplicate occurrences or unauthorised access
+Q02,Staging deployment backup and restore runbook,14,Automation,Q01,M6,Restored records and files support a complete smoke-test case
+U01,Limited pilot or supervised usability study,15,Shared,Q02,M6,Observed outcomes and limitations recorded honestly
+U02,Fix workflow/usability blockers,15-16,Shared,U01,M6,Blocking issues retested successfully
+D01,Final release demo guides and BTP evaluation report,16,Shared,U02;R02,M6,Fresh install and final acceptance journeys demonstrated

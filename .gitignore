@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+data/
+*.sqlite3
+*.log
+
+# Frontend and browser-test output
+node_modules/
+frontend/dist/
+frontend/.vite/
+test-results/
+playwright-report/
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/
+*.swp
