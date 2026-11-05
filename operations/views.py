@@ -2,12 +2,19 @@ import json
 from functools import wraps
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
-from django.db.models import Count
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import FileResponse, JsonResponse
+from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
-from .models import Asset, Attachment, CATEGORIES, Location, Profile, STATES
-from .services import ApiError, apply_action, has_scope, person, role, submit_complaint, summary, visible_complaints
+from .models import (
+    Asset, Attachment, CATEGORIES, EscalationEvent, Location,
+    Notification, PriorityDecision, Profile, STATES, WorkOrder,
+)
+from .services import (
+    ApiError, apply_action, has_scope, person, role,
+    submit_complaint, summary, visible_complaints, _priority_decision_dict,
+)
 
 
 def api(view):
@@ -80,13 +87,25 @@ def complaints(request):
         complaint, created = submit_complaint(request.user, data, request.headers.get('Idempotency-Key'), request.FILES.get('photo'))
         return JsonResponse({'complaint': summary(complaint)}, status=201 if created else 200)
     queryset = visible_complaints(request.user)
-    for key, field in [('state', 'incident__work_order__state'), ('priority', 'incident__work_order__priority'), ('category', 'category')]:
-        if request.GET.get(key): queryset = queryset.filter(**{field: request.GET[key]})
+    # Priority filter: resolve via PriorityDecision subquery since it's no longer a WorkOrder field.
+    if request.GET.get('priority'):
+        p = request.GET['priority']
+        latest_pd_wos = (
+            PriorityDecision.objects
+            .order_by('work_order_id', '-created_at')
+            .distinct('work_order_id')
+            .filter(priority=p)
+            .values_list('work_order_id', flat=True)
+        )
+        queryset = queryset.filter(incident__work_order_id__in=latest_pd_wos)
+    for key, field in [('state', 'incident__work_order__state'), ('category', 'category')]:
+        if request.GET.get(key):
+            queryset = queryset.filter(**{field: request.GET[key]})
     if request.GET.get('q'):
-        from django.db.models import Q
         term = request.GET['q'][:160]
         queryset = queryset.filter(Q(title__icontains=term) | Q(reference__icontains=term) | Q(description__icontains=term))
-    if request.GET.get('assigned') == 'me': queryset = queryset.filter(incident__work_order__assignee=request.user)
+    if request.GET.get('assigned') == 'me':
+        queryset = queryset.filter(incident__work_order__assignee=request.user)
     paginator = Paginator(queryset, 30)
     page = paginator.get_page(request.GET.get('page', 1))
     return JsonResponse({'results': [summary(c) for c in page], 'count': paginator.count,
@@ -107,13 +126,27 @@ def detail(request, complaint_id):
     if request.method == 'POST':
         complaint = apply_action(request.user, complaint, body(request))
         complaint = get_complaint(request, complaint_id)
-    actions = complaint.incident.work_order.actions.select_related('actor').all()
-    if role(request.user) == 'reporter' or not has_scope(request.user, complaint.location, complaint.category):
+    order = complaint.incident.work_order
+    actions = order.actions.select_related('actor').all()
+    is_staff_view = role(request.user) != 'reporter' and has_scope(request.user, complaint.location, complaint.category)
+    if not is_staff_view:
         actions = actions.filter(internal=False)
     data = summary(complaint)
     data['history'] = [{'id': a.pk, 'action': a.action, 'actor': person(a.actor), 'note': a.note,
                         'internal': a.internal, 'created_at': a.created_at.isoformat(),
                         'previous_state': a.previous_state, 'new_state': a.new_state} for a in actions]
+    # Sprint A: include full priority decision history for staff.
+    if is_staff_view:
+        pds = order.priority_decisions.select_related('actor').all()
+        data['priority_history'] = [_priority_decision_dict(pd) for pd in pds]
+        # Sprint D: include escalation log for coordinators/managers.
+        if role(request.user) in ['coordinator', 'administrator']:
+            escs = order.escalation_events.order_by('created_at').all()
+            data['escalation_log'] = [
+                {'id': e.pk, 'threshold_type': e.threshold_type, 'level': e.escalation_level,
+                 'contacts': e.contacts_notified, 'created_at': e.created_at.isoformat()}
+                for e in escs
+            ]
     return JsonResponse({'complaint': data})
 
 
@@ -138,10 +171,84 @@ def dashboard(request):
     counts = dict(queryset.values_list('incident__work_order__state').annotate(total=Count('pk')))
     recent = [summary(c) for c in queryset[:8]]
     open_query = queryset.exclude(incident__work_order__state__in=['closed', 'resolved'])
-    from django.db.models import Q
-    from django.utils import timezone
-    overdue = open_query.filter(Q(incident__work_order__resolution_due__lt=timezone.now()) |
-        Q(incident__work_order__acknowledged_at__isnull=True, incident__work_order__acknowledgement_due__lt=timezone.now())).count()
-    return JsonResponse({'total': queryset.count(), 'open': open_query.count(), 'closed': counts.get('closed', 0),
-                         'awaiting_verification': counts.get('resolved', 0), 'critical': open_query.filter(incident__work_order__priority='critical').count(),
-                         'unassigned': counts.get('submitted', 0), 'overdue': overdue, 'by_state': counts, 'recent': recent})
+    now = timezone.now()
+    overdue = open_query.filter(
+        Q(incident__work_order__resolution_due__lt=now) |
+        Q(incident__work_order__acknowledged_at__isnull=True,
+          incident__work_order__acknowledgement_due__lt=now)
+    ).count()
+    # Critical count: complaints whose latest PriorityDecision is 'critical'.
+    latest_priority = Subquery(
+        PriorityDecision.objects.filter(
+            work_order=OuterRef('incident__work_order')
+        ).order_by('-created_at', '-id').values('priority')[:1]
+    )
+    critical = open_query.annotate(
+        latest_priority=latest_priority
+    ).filter(latest_priority='critical').count()
+    return JsonResponse({
+        'total': queryset.count(),
+        'open': open_query.count(),
+        'closed': counts.get('closed', 0),
+        'awaiting_verification': counts.get('resolved', 0),
+        'critical': critical,
+        'unassigned': counts.get('submitted', 0),
+        'overdue': overdue,
+        'by_state': counts,
+        'recent': recent,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Sprint B: Notifications API
+# ---------------------------------------------------------------------------
+
+@api
+@require_http_methods(['GET'])
+def notifications(request):
+    """List in-app notifications for the current user, paginated."""
+    qs = Notification.objects.filter(recipient=request.user).order_by('-created_at')
+    if request.GET.get('unread_only') == 'true':
+        qs = qs.filter(read=False)
+    paginator = Paginator(qs, 20)
+    page = paginator.get_page(request.GET.get('page', 1))
+    return JsonResponse({
+        'results': [
+            {'id': n.pk, 'event_type': n.event_type, 'message': n.message,
+             'read': n.read, 'complaint_ref': n.complaint_ref,
+             'work_order_id': n.work_order_id, 'created_at': n.created_at.isoformat()}
+            for n in page
+        ],
+        'unread_count': qs.filter(read=False).count(),
+        'count': paginator.count,
+        'page': page.number,
+        'pages': paginator.num_pages,
+    })
+
+
+@api
+@require_http_methods(['GET'])
+def notifications_unread_count(request):
+    """Lightweight endpoint for the notification bell badge."""
+    count = Notification.objects.filter(recipient=request.user, read=False).count()
+    return JsonResponse({'unread_count': count})
+
+
+@api
+@require_http_methods(['POST'])
+def notification_mark_read(request, notification_id):
+    """Mark a single notification as read."""
+    n = Notification.objects.filter(pk=notification_id, recipient=request.user).first()
+    if not n:
+        raise ApiError('Notification not found.', 404)
+    n.read = True
+    n.save(update_fields=['read'])
+    return JsonResponse({'ok': True})
+
+
+@api
+@require_http_methods(['POST'])
+def notifications_mark_all_read(request):
+    """Mark all in-app notifications as read for the current user."""
+    Notification.objects.filter(recipient=request.user, read=False).update(read=True)
+    return JsonResponse({'ok': True})
