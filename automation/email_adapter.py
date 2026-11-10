@@ -70,6 +70,13 @@ def _build_email(event_type: str, payload: dict) -> tuple[str, str]:
             f'The following complaint has not been resolved within the required deadline.\n\n'
             f'Reference: {ref}\nTitle: {title}\n\nPlease log in and update the status.',
         ),
+        'INCIDENT_MERGED': (
+            f'[CampusOps] Your report has been linked to another incident: {ref}',
+            f'Your report has been linked to a related incident by our facilities team.\n\n'
+            f'Reference: {ref}\nTitle: {title}\n\n'
+            f'Your report is still tracked under {ref}. All progress updates will continue '
+            f'to be reflected here. Log in to CampusOps to follow the repair.',
+        ),
     }
     subject, body = messages.get(event_type, (
         f'[CampusOps] Notification: {ref}',

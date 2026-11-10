@@ -1,4 +1,5 @@
 """Sprint B/C/D: Outbox processor and overdue sweep.
+M4: Maintenance occurrence generation.
 
 These functions are designed to be called:
   - By Celery tasks (when Celery is configured).
@@ -16,6 +17,10 @@ Celery wiring (add to settings.py when Celery is introduced):
         'sweep-overdue': {
             'task': 'automation.tasks.sweep_overdue',
             'schedule': 300,  # every 5 minutes
+        },
+        'generate-maintenance': {
+            'task': 'automation.tasks.generate_maintenance_occurrences',
+            'schedule': 3600,  # every hour
         },
     }
 """
@@ -364,3 +369,131 @@ def _escalation_contacts(order: WorkOrder, level: int):
         return contacts
 
     return []
+
+
+# ---------------------------------------------------------------------------
+# M4: Maintenance occurrence generation
+# ---------------------------------------------------------------------------
+
+def generate_maintenance_occurrences() -> dict:
+    """Generate pending MaintenanceOccurrence rows for all active schedules.
+
+    For each active schedule:
+    1. Compute all due dates between start_date and today+7 using interval_days.
+    2. For 'skip_missed' policy: only process dates from last_generated_at onward.
+    3. Use get_or_create + DB unique constraint for idempotency under concurrent workers.
+    4. Create the WorkOrder in the same transaction as the occurrence.
+    5. Update schedule.next_due_date and last_generated_at.
+
+    Returns: {'schedules_checked': N, 'occurrences_created': N, 'errors': N}
+    """
+    import datetime
+    from django.db import IntegrityError
+    from operations.models import (
+        MaintenanceSchedule, MaintenanceOccurrence, WorkOrder,
+        Incident, PriorityDecision, ActionLog,
+    )
+    from operations.services import find_owner, POLICY_VERSION
+
+    today = datetime.date.today()
+    horizon = today + datetime.timedelta(days=7)  # generate up to 7 days ahead
+    counts = {'schedules_checked': 0, 'occurrences_created': 0, 'errors': 0}
+
+    for schedule in MaintenanceSchedule.objects.filter(active=True).select_related('asset', 'location', 'owner'):
+        counts['schedules_checked'] += 1
+        try:
+            # Determine the starting point based on generation policy.
+            if schedule.generation_policy == 'skip_missed' and schedule.last_generated_at:
+                anchor_start = schedule.last_generated_at.date()
+            else:
+                anchor_start = schedule.start_date
+
+            # Enumerate all due dates in [anchor_start, horizon].
+            due_dates = []
+            n = 0
+            while True:
+                due = schedule.start_date + datetime.timedelta(days=schedule.interval_days * n)
+                if due > horizon:
+                    break
+                if due >= anchor_start:
+                    due_dates.append(due)
+                n += 1
+
+            for due_date in due_dates:
+                try:
+                    with transaction.atomic():
+                        occ, created = MaintenanceOccurrence.objects.get_or_create(
+                            schedule=schedule,
+                            due_date=due_date,
+                            defaults={
+                                'status': 'generated',
+                                'schedule_version': schedule.version,
+                            },
+                        )
+                        if not created:
+                            continue
+
+                        # Determine priority from category and urgency.
+                        # Maintenance tasks default to 'normal' unless safety category.
+                        priority = 'urgent' if schedule.category == 'safety' else 'normal'
+                        hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[priority]
+                        now = timezone.now()
+                        due_dt = timezone.make_aware(
+                            datetime.datetime.combine(due_date, datetime.time(8, 0))
+                        )
+
+                        target_location = schedule.location or (schedule.asset.location if schedule.asset else None)
+                        owner = find_owner(target_location, schedule.category) if target_location else schedule.owner
+
+                        maint_incident = Incident.objects.create()
+                        wo = WorkOrder.objects.create(
+                            incident=maint_incident,
+                            source='maintenance',
+                            source_ref=f'schedule:{schedule.pk}:occ:{occ.pk}',
+                            asset=schedule.asset,
+                            state='assigned' if owner else 'submitted',
+                            assignee=owner,
+                            acknowledgement_due=due_dt + datetime.timedelta(hours=hours[0]),
+                            resolution_due=due_dt + datetime.timedelta(hours=hours[1]),
+                            deadline_policy_version=POLICY_VERSION,
+                        )
+                        PriorityDecision.objects.create(
+                            work_order=wo,
+                            priority=priority,
+                            source='system',
+                            rule_id='maintenance_schedule_generation',
+                            policy_version=POLICY_VERSION,
+                            reason=f'Preventive maintenance: {schedule.title}',
+                            actor=None,
+                        )
+                        ActionLog.objects.create(
+                            work_order=wo, actor=schedule.owner,
+                            action='submitted', new_state=wo.state,
+                            note=f'Work order generated from maintenance schedule "{schedule.title}" (every {schedule.interval_days} days).',
+                        )
+                        occ.work_order = wo
+                        occ.save(update_fields=['work_order'])
+                        counts['occurrences_created'] += 1
+                except IntegrityError:
+                    # Race condition: another worker created this occurrence first.
+                    logger.debug('Occurrence already created by another worker: %s %s', schedule.pk, due_date)
+                except Exception as exc:
+                    logger.error('Error generating occurrence for schedule %s on %s: %s', schedule.pk, due_date, exc)
+                    counts['errors'] += 1
+
+            # Update schedule metadata.
+            future_dates = [
+                schedule.start_date + datetime.timedelta(days=schedule.interval_days * n)
+                for n in range(1000)
+                if (schedule.start_date + datetime.timedelta(days=schedule.interval_days * n)) > today
+            ]
+            if future_dates:
+                schedule.next_due_date = future_dates[0]
+            schedule.last_generated_at = timezone.now()
+            schedule.save(update_fields=['next_due_date', 'last_generated_at'])
+
+        except Exception as exc:
+            logger.error('Error processing schedule %s: %s', schedule.pk, exc)
+            counts['errors'] += 1
+
+    return counts

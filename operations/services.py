@@ -105,6 +105,8 @@ def summary(complaint):
         'state': order.state,
         'revision': order.revision,
         'work_order_id': order.pk,
+        'incident_id': complaint.incident_id,
+        'canonical_id': complaint.incident.canonical_id,
         'overdue': overdue,
         'assignee': person(order.assignee) if order.assignee else None,
         'reporter': person(complaint.reporter),
@@ -548,3 +550,543 @@ def close_unverified(actor, now=None):
                 new_state='closed', note='Closed under the provisional 72-hour no-response policy. Reporter can reopen if the issue persists.')
             count += 1
     return count
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint A: Asset service history
+# ---------------------------------------------------------------------------
+
+def asset_history(asset_id, user):
+    """Return work orders associated with an asset, for the history API.
+
+    Includes:
+    - Work orders where WorkOrder.asset_id == asset_id  (maintenance WOs)
+    - Work orders reachable via Complaint.asset_id == asset_id (complaint WOs)
+    Both sets are unioned and deduplicated by work-order PK.
+    """
+    from django.db.models import Q
+    if role(user) == 'reporter':
+        raise ApiError('Asset history is accessible to staff only.', 403)
+    try:
+        asset = Asset.objects.get(pk=asset_id)
+    except Asset.DoesNotExist:
+        raise ApiError('Asset not found.', 404)
+
+    # WOs directly linked (maintenance/staff_report source)
+    direct_ids = set(
+        WorkOrder.objects.filter(asset_id=asset_id).values_list('pk', flat=True)
+    )
+    # WOs from complaints that referenced this asset
+    complaint_ids = set(
+        WorkOrder.objects.filter(
+            incident__complaints__asset_id=asset_id
+        ).values_list('pk', flat=True)
+    )
+    all_ids = direct_ids | complaint_ids
+
+    orders = (
+        WorkOrder.objects
+        .filter(pk__in=all_ids)
+        .select_related('assignee', 'incident', 'maintenance_occurrence__schedule')
+        .prefetch_related('priority_decisions', 'actions', 'incident__complaints')
+        .order_by('-resolved_at', '-id')
+    )
+
+    history = []
+    for order in orders:
+        last_pd = order.priority_decisions.order_by('created_at').last()
+        resolve_log = order.actions.filter(action='resolve').last()
+        # Pick a complaint reference if this WO originated from a complaint.
+        ref_complaint = order.incident.complaints.first()
+        history.append({
+            'work_order_id': order.pk,
+            'reference': ref_complaint.reference if ref_complaint else f'MNT-{order.pk}',
+            'source': order.get_source_display(),
+            'source_key': order.source,
+            'priority': last_pd.priority if last_pd else 'normal',
+            'state': order.state,
+            'assignee': person(order.assignee) if order.assignee else None,
+            'root_cause': order.root_cause,
+            'resolution_notes': resolve_log.note if resolve_log else '',
+            'resolved_at': order.resolved_at.isoformat() if order.resolved_at else None,
+            'created_at': order.incident.created_at.isoformat(),
+        })
+
+    # Sprint E: recurrence flag
+    recurrence_flag, recent_count = _recurrence_flag(asset_id)
+
+    return {
+        'asset': {
+            'id': asset.pk, 'name': asset.name, 'code': asset.code,
+            'category': asset.category, 'manufacturer': asset.manufacturer,
+            'model_number': asset.model_number,
+            'installed_at': asset.installed_at.isoformat() if asset.installed_at else None,
+            'is_active': asset.is_active,
+        },
+        'history': history,
+        'total': len(history),
+        'open': sum(1 for h in history if h['state'] not in ('closed', 'resolved', 'merged')),
+        'recurrence_flag': recurrence_flag,
+        'recent_incident_count': recent_count,
+        'recurrence_window_days': 90,
+    }
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint E: Recurrence detection
+# ---------------------------------------------------------------------------
+
+def _recurrence_flag(asset_id, window_days=90, threshold=3):
+    """Return (flag: bool, count: int) for asset-level fault recurrence.
+
+    Counts only canonical incidents (canonical IS NULL) that have been
+    resolved or closed in the last window_days. Merged incidents are excluded
+    so that 10 complaints about one fault count as 1 incident, not 10.
+    """
+    from django.utils import timezone as tz
+    from datetime import timedelta
+    cutoff = tz.now() - timedelta(days=window_days)
+    count = (
+        WorkOrder.objects
+        .filter(
+            asset_id=asset_id,
+            state__in=['resolved', 'closed'],
+            resolved_at__gte=cutoff,
+            incident__canonical__isnull=True,   # exclude merged incidents
+        )
+        .values('incident_id')
+        .distinct()
+        .count()
+    )
+    return count >= threshold, count
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint B: Maintenance schedule management
+# ---------------------------------------------------------------------------
+
+def create_maintenance_schedule(user, data):
+    """Validate and create a MaintenanceSchedule. Returns the new schedule."""
+    from .models import MaintenanceSchedule
+    from datetime import date as date_type
+    import datetime
+
+    if role(user) not in ['coordinator', 'administrator']:
+        raise ApiError('Only coordinators and administrators can create maintenance schedules.', 403)
+
+    asset_id = data.get('asset_id')
+    location_id = data.get('location_id')
+    if bool(asset_id) == bool(location_id):
+        raise ApiError('Provide exactly one of asset_id or location_id.')
+
+    asset = location = None
+    if asset_id:
+        try:
+            asset = Asset.objects.get(pk=asset_id)
+        except Asset.DoesNotExist:
+            raise ApiError('Asset not found.')
+    if location_id:
+        try:
+            location = Location.objects.get(pk=location_id)
+        except Location.DoesNotExist:
+            raise ApiError('Location not found.')
+
+    title = str(data.get('title', '')).strip()
+    if not title:
+        raise ApiError('A title is required.')
+
+    try:
+        interval = int(data.get('interval_days', 0))
+        assert interval > 0
+    except (TypeError, ValueError, AssertionError):
+        raise ApiError('interval_days must be a positive integer.')
+
+    try:
+        start = datetime.date.fromisoformat(str(data.get('start_date', '')))
+    except ValueError:
+        raise ApiError('start_date must be a valid ISO date (YYYY-MM-DD).')
+
+    category = data.get('category', '')
+    if category not in dict(CATEGORIES):
+        raise ApiError(f'Unknown category. Choose from: {", ".join(dict(CATEGORIES))}.')
+
+    template = data.get('checklist_template', [])
+    if not isinstance(template, list):
+        raise ApiError('checklist_template must be a JSON array.')
+
+    policy = data.get('generation_policy', 'catch_up')
+    if policy not in ('catch_up', 'skip_missed'):
+        raise ApiError('generation_policy must be "catch_up" or "skip_missed".')
+
+    try:
+        owner = get_user_model().objects.get(pk=int(data.get('owner_id', 0)), is_active=True)
+    except (TypeError, ValueError, get_user_model().DoesNotExist):
+        raise ApiError('Select an active staff member as owner.')
+
+    schedule = MaintenanceSchedule.objects.create(
+        asset=asset,
+        location=location,
+        category=category,
+        title=title,
+        description=str(data.get('description', '')).strip(),
+        interval_days=interval,
+        checklist_template=template,
+        owner=owner,
+        start_date=start,
+        next_due_date=start,
+        generation_policy=policy,
+        created_by=user,
+    )
+    return schedule
+
+
+def _schedule_dict(schedule):
+    return {
+        'id': schedule.pk,
+        'title': schedule.title,
+        'description': schedule.description,
+        'category': schedule.category,
+        'interval_days': schedule.interval_days,
+        'asset_id': schedule.asset_id,
+        'location_id': schedule.location_id,
+        'owner': person(schedule.owner),
+        'start_date': schedule.start_date.isoformat(),
+        'next_due_date': schedule.next_due_date.isoformat(),
+        'generation_policy': schedule.generation_policy,
+        'version': schedule.version,
+        'active': schedule.active,
+        'checklist_template': schedule.checklist_template,
+        'created_at': schedule.created_at.isoformat(),
+    }
+
+
+def _occurrence_dict(occ):
+    return {
+        'id': occ.pk,
+        'schedule_id': occ.schedule_id,
+        'schedule_title': occ.schedule.title,
+        'due_date': occ.due_date.isoformat(),
+        'status': occ.status,
+        'work_order_id': occ.work_order_id,
+        'schedule_version': occ.schedule_version,
+        'completed_at': occ.completed_at.isoformat() if occ.completed_at else None,
+        'completed_by': person(occ.completed_by) if occ.completed_by else None,
+        'skipped_at': occ.skipped_at.isoformat() if occ.skipped_at else None,
+        'skip_reason': occ.skip_reason,
+        'has_checklist': hasattr(occ, 'checklist_result'),
+    }
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint C: Checklist submission and findings
+# ---------------------------------------------------------------------------
+
+def submit_checklist(user, occurrence_id, data):
+    """Submit a completed inspection checklist for an occurrence."""
+    from .models import MaintenanceOccurrence, ChecklistResult
+    if role(user) not in ['technician', 'engineer', 'coordinator', 'administrator']:
+        raise ApiError('Only staff can submit inspection checklists.', 403)
+
+    try:
+        occurrence = MaintenanceOccurrence.objects.select_related('schedule').get(pk=occurrence_id)
+    except MaintenanceOccurrence.DoesNotExist:
+        raise ApiError('Occurrence not found.', 404)
+
+    if occurrence.status == 'skipped':
+        raise ApiError('This occurrence has been skipped and cannot be completed.')
+
+    if hasattr(occurrence, 'checklist_result'):
+        raise ApiError('A checklist has already been submitted for this occurrence.', 409)
+
+    items = data.get('items', [])
+    if not isinstance(items, list):
+        raise ApiError('items must be a JSON array.')
+
+    # Validate all required items are checked.
+    snapshot = occurrence.schedule.checklist_template
+    submitted_map = {str(i.get('id')): i for i in items}
+    for tmpl_item in snapshot:
+        if tmpl_item.get('required'):
+            submitted = submitted_map.get(str(tmpl_item['id']))
+            if not submitted or not submitted.get('checked'):
+                raise ApiError(
+                    f'Required item "{tmpl_item["label"]}" must be checked before submitting.'
+                )
+
+    findings_text = str(data.get('findings', '')).strip()
+    has_findings = bool(findings_text)
+
+    with transaction.atomic():
+        result = ChecklistResult.objects.create(
+            occurrence=occurrence,
+            checklist_snapshot=snapshot,
+            items=items,
+            completed_by=user,
+            findings=findings_text,
+            has_findings=has_findings,
+        )
+        occurrence.status = 'completed'
+        occurrence.completed_at = timezone.now()
+        occurrence.completed_by = user
+        occurrence.save(update_fields=['status', 'completed_at', 'completed_by'])
+        if occurrence.work_order_id:
+            WorkOrder.objects.filter(pk=occurrence.work_order_id).update(
+                state='closed', closed_at=timezone.now()
+            )
+
+    return result
+
+
+def create_maintenance_finding(user, checklist_result_id, data):
+    """Create a MaintenanceFinding and optionally a repair WorkOrder."""
+    from .models import ChecklistResult, MaintenanceFinding
+
+    if role(user) not in ['technician', 'engineer', 'coordinator', 'administrator']:
+        raise ApiError('Only staff can record maintenance findings.', 403)
+
+    try:
+        result = ChecklistResult.objects.select_related(
+            'occurrence__schedule'
+        ).get(pk=checklist_result_id)
+    except ChecklistResult.DoesNotExist:
+        raise ApiError('Checklist result not found.', 404)
+
+    description = str(data.get('description', '')).strip()
+    if not description:
+        raise ApiError('A finding description is required.')
+
+    severity = data.get('severity', '')
+    valid_severities = ['low', 'medium', 'high', 'critical']
+    if severity not in valid_severities:
+        raise ApiError(f'severity must be one of: {", ".join(valid_severities)}.')
+
+    asset_id = data.get('asset_id')
+    asset = None
+    if asset_id:
+        try:
+            asset = Asset.objects.get(pk=asset_id)
+        except Asset.DoesNotExist:
+            raise ApiError('Asset not found.')
+
+    with transaction.atomic():
+        finding = MaintenanceFinding.objects.create(
+            checklist_result=result,
+            description=description,
+            severity=severity,
+            asset=asset,
+        )
+        # Optionally spawn a repair work order directly (source='maintenance').
+        if data.get('create_repair', False):
+            priority_map = {'critical': 'critical', 'high': 'urgent',
+                            'medium': 'normal', 'low': 'normal'}
+            repair_priority = priority_map[severity]
+            hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[repair_priority]
+            now = timezone.now()
+            repair_incident = Incident.objects.create()
+            owner = find_owner(
+                result.occurrence.schedule.location or (asset.location if asset else None),
+                result.occurrence.schedule.category,
+            )
+            repair_wo = WorkOrder.objects.create(
+                incident=repair_incident,
+                source='maintenance',
+                source_ref=f'finding:{finding.pk}',
+                asset=asset,
+                state='assigned' if owner else 'submitted',
+                assignee=owner,
+                acknowledgement_due=now + timedelta(hours=hours[0]),
+                resolution_due=now + timedelta(hours=hours[1]),
+                deadline_policy_version=POLICY_VERSION,
+            )
+            PriorityDecision.objects.create(
+                work_order=repair_wo,
+                priority=repair_priority,
+                source='system',
+                rule_id='maintenance_finding_severity',
+                policy_version=POLICY_VERSION,
+                reason=f'Severity {severity} maintenance finding: {description[:200]}',
+                actor=None,
+            )
+            ActionLog.objects.create(
+                work_order=repair_wo, actor=user, action='submitted',
+                new_state=repair_wo.state,
+                note=f'Repair work order generated from maintenance finding (occurrence {result.occurrence_id}).',
+            )
+            finding.repair_work_order = repair_wo
+            finding.save(update_fields=['repair_work_order'])
+            if owner:
+                _queue_event_for_recipients(
+                    repair_wo, 'WORK_ORDER_ASSIGNED', [owner], ['inapp', 'email'],
+                    payload={'title': description[:120], 'reference': f'MNT-{repair_wo.pk}'},
+                    complaint_ref='',
+                    is_critical=(repair_priority == 'critical'),
+                )
+
+    return finding
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint D: Shared incident linking
+# ---------------------------------------------------------------------------
+
+def _resolve_canonical(incident):
+    """Walk the canonical chain and return the root canonical incident."""
+    seen, node = set(), incident
+    while node.canonical_id and node.canonical_id not in seen:
+        seen.add(node.pk)
+        node = node.canonical
+    return node
+
+
+def link_incidents(actor, canonical_incident_id, merge_incident_id, reason):
+    """Merge merge_incident into canonical_incident atomically.
+
+    - The merged work order is set to state='merged' and merged_into is set.
+    - Incident.canonical is set on the merged incident.
+    - Deadlines are reconciled to the stricter (earlier) of the two.
+    - Priority is reconciled to the stricter (higher) of the two.
+    - An IncidentLink audit row is created.
+    - Reporters of the merged incident are notified via the outbox.
+    """
+    from .models import IncidentLink
+    from django.db.models import Q as DQ
+
+    if role(actor) not in ['coordinator', 'administrator']:
+        raise ApiError('Only coordinators and administrators can link incidents.', 403)
+
+    if canonical_incident_id == merge_incident_id:
+        raise ApiError('Cannot link an incident to itself.')
+
+    PRIORITY_ORDER = ['normal', 'urgent', 'critical']
+
+    with transaction.atomic():
+        try:
+            canonical_inc = Incident.objects.select_for_update().get(pk=canonical_incident_id)
+            merge_inc = Incident.objects.select_for_update().get(pk=merge_incident_id)
+        except Incident.DoesNotExist:
+            raise ApiError('One or both incidents not found.', 404)
+
+        # Already merged?
+        if merge_inc.canonical_id is not None:
+            raise ApiError('The incident to be merged is already linked to another incident.')
+
+        # Canonical must not itself be merged.
+        if canonical_inc.canonical_id is not None:
+            raise ApiError('Use the root canonical incident as the merge target.')
+
+        # Circular link prevention: walk the canonical chain of canonical_inc.
+        node = canonical_inc
+        seen = {merge_incident_id}
+        while node is not None:
+            if node.pk in seen:
+                raise ApiError('Linking these incidents would create a circular reference.')
+            seen.add(node.pk)
+            node = node.canonical if node.canonical_id else None
+
+        # Fetch work orders.
+        try:
+            can_wo = WorkOrder.objects.select_for_update().get(incident=canonical_inc)
+            mrg_wo = WorkOrder.objects.select_for_update().get(incident=merge_inc)
+        except WorkOrder.DoesNotExist:
+            raise ApiError('Both incidents must have an associated work order.')
+
+        if mrg_wo.state in ('closed', 'merged'):
+            raise ApiError('The incident to be merged is already closed or merged.')
+
+        # Deadline reconciliation.
+        new_ack = min(can_wo.acknowledgement_due, mrg_wo.acknowledgement_due)
+        new_res = min(can_wo.resolution_due, mrg_wo.resolution_due)
+
+        # Priority reconciliation (stricter wins).
+        can_priority = can_wo.priority
+        mrg_priority = mrg_wo.priority
+        priority_before = can_priority
+        if PRIORITY_ORDER.index(mrg_priority) > PRIORITY_ORDER.index(can_priority):
+            new_priority = mrg_priority
+            PriorityDecision.objects.create(
+                work_order=can_wo,
+                priority=new_priority,
+                source='coordinator',
+                rule_id='incident_merge_reconciliation',
+                policy_version=POLICY_VERSION,
+                reason=(
+                    f'Priority elevated from {can_priority} to {mrg_priority} when '
+                    f'incident #{merge_inc.pk} was merged. Reason: {reason}'
+                ),
+                actor=actor,
+            )
+        else:
+            new_priority = can_priority
+
+        # Create audit record.
+        IncidentLink.objects.create(
+            canonical=canonical_inc,
+            merged=merge_inc,
+            linked_by=actor,
+            reason=reason,
+            ack_deadline_before=can_wo.acknowledgement_due,
+            ack_deadline_after=new_ack,
+            res_deadline_before=can_wo.resolution_due,
+            res_deadline_after=new_res,
+            priority_before=priority_before,
+            priority_after=new_priority,
+        )
+
+        # Update canonical work order deadlines.
+        WorkOrder.objects.filter(pk=can_wo.pk).update(
+            acknowledgement_due=new_ack,
+            resolution_due=new_res,
+            revision=can_wo.revision + 1,
+        )
+        ActionLog.objects.create(
+            work_order=can_wo, actor=actor, action='incident_merged',
+            previous_state=can_wo.state, new_state=can_wo.state,
+            note=(
+                f'Incident #{merge_inc.pk} merged into this incident. '
+                f'Deadlines reconciled (ack → {new_ack.isoformat()}, '
+                f'res → {new_res.isoformat()}). Reason: {reason}'
+            ),
+            internal=True,
+        )
+
+        # Mark merged work order.
+        WorkOrder.objects.filter(pk=mrg_wo.pk).update(
+            state='merged',
+            merged_into=can_wo,
+            revision=mrg_wo.revision + 1,
+        )
+        ActionLog.objects.create(
+            work_order=mrg_wo, actor=actor, action='merged',
+            previous_state=mrg_wo.state, new_state='merged',
+            note=f'Merged into incident #{canonical_inc.pk} (WO #{can_wo.pk}). Reason: {reason}',
+            internal=True,
+        )
+
+        # Mark merged incident as canonical.
+        merge_inc.canonical = canonical_inc
+        merge_inc.save(update_fields=['canonical'])
+
+        # Notify reporters of the merged incident.
+        canonical_complaint = canonical_inc.complaints.first()
+        canonical_ref = canonical_complaint.reference if canonical_complaint else f'INC-{canonical_inc.pk}'
+        for complaint in merge_inc.complaints.select_related('reporter').all():
+            _queue_event_for_recipients(
+                can_wo, 'INCIDENT_MERGED', [complaint.reporter], ['inapp'],
+                payload={
+                    'reference': complaint.reference,
+                    'canonical_ref': canonical_ref,
+                    'title': complaint.title,
+                },
+                complaint_ref=complaint.reference,
+                is_critical=False,
+            )
+
+    return {
+        'canonical_incident_id': canonical_inc.pk,
+        'merged_incident_id': merge_inc.pk,
+        'canonical_work_order_id': can_wo.pk,
+        'new_ack_deadline': new_ack.isoformat(),
+        'new_res_deadline': new_res.isoformat(),
+        'priority_before': priority_before,
+        'priority_after': new_priority,
+    }

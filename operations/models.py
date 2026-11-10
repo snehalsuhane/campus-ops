@@ -8,7 +8,7 @@ CATEGORIES = [('lighting', 'Lighting'), ('electrical', 'Electrical'), ('hvac', '
 PRIORITIES = [('critical', 'Critical'), ('urgent', 'Urgent'), ('normal', 'Normal')]
 STATES = [('submitted', 'Needs assignment'), ('assigned', 'Assigned'), ('acknowledged', 'Acknowledged'),
           ('in_progress', 'In progress'), ('waiting', 'Waiting for parts'), ('resolved', 'Awaiting verification'),
-          ('closed', 'Closed')]
+          ('closed', 'Closed'), ('merged', 'Merged into another incident')]
 
 # WorkOrder source: what originated this work order.
 WORK_ORDER_SOURCES = [
@@ -72,6 +72,12 @@ class Asset(models.Model):
     code = models.CharField(max_length=40, unique=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name='assets')
+    # M4 Sprint 0: extended asset metadata
+    manufacturer = models.CharField(max_length=100, blank=True)
+    model_number = models.CharField(max_length=80, blank=True)
+    installed_at = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True,
+                                    help_text='Inactive assets are archived; historical work orders are preserved.')
 
     def __str__(self):
         return f'{self.code} · {self.name}'
@@ -90,6 +96,12 @@ class ResponsibilityMapping(models.Model):
 
 class Incident(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
+    # M4 Sprint D: canonical incident for shared-incident linking.
+    # When canonical is set, this incident's work order has been merged into
+    # the canonical incident's work order. All complaints are retained.
+    canonical = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name='duplicates',
+                                  help_text='Set when this incident is merged into another.')
 
 
 class Complaint(models.Model):
@@ -129,12 +141,24 @@ class WorkOrder(models.Model):
     acknowledgement_due = models.DateTimeField()
     resolution_due = models.DateTimeField()
     deadline_policy_version = models.CharField(max_length=20, default='prototype-v1')
+    # M4 Sprint 0: direct asset link so maintenance WOs appear in asset history.
+    asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name='work_orders',
+                              help_text='Populated for maintenance WOs; complaint WOs inherit via Complaint.asset.')
+    # M4 Sprint 0: root cause recorded when marking resolved.
+    root_cause = models.TextField(blank=True,
+                                  help_text='Technician description of why the fault occurred.')
+    # M4 Sprint D: incident-merge link. Set when this WO is absorbed into another.
+    merged_into = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='merged_orders',
+                                    help_text='Points to the canonical WO when this one is merged.')
 
     class Meta:
         indexes = [
             models.Index(fields=['assignee', 'state']),
             models.Index(fields=['state', 'resolution_due']),
             models.Index(fields=['state', 'acknowledgement_due']),
+            models.Index(fields=['asset', 'state']),
         ]
 
     @property
@@ -305,4 +329,213 @@ class Attachment(models.Model):
     file = models.FileField(upload_to='complaint-photos/%Y/%m/')
     name = models.CharField(max_length=100)
     content_type = models.CharField(max_length=30)
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint B: Planned maintenance schedules and occurrences
+# ---------------------------------------------------------------------------
+
+GENERATION_POLICIES = [
+    ('catch_up', 'Generate all missed occurrences on catch-up'),
+    ('skip_missed', 'Skip missed periods; resume from today'),
+]
+
+OCCURRENCE_STATES = [
+    ('pending', 'Pending generation'),
+    ('generated', 'Work order generated'),
+    ('completed', 'Inspection completed'),
+    ('skipped', 'Skipped'),
+]
+
+
+class MaintenanceSchedule(models.Model):
+    """Defines a recurring inspection or preventive maintenance task.
+
+    Exactly one of asset/location must be set (enforced by DB constraint).
+    When asset is set, the generated work order is asset-specific.
+    When location is set, the generated work order covers the whole location.
+    """
+    asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='schedules')
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT,
+                                 related_name='schedules')
+    category = models.CharField(max_length=20, choices=CATEGORIES)
+    title = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    interval_days = models.PositiveIntegerField(
+        help_text='Recurrence interval in days (7, 30, 90, 180, 365).')
+    checklist_template = models.JSONField(default=list,
+        help_text='List of {id, label, required} items for the inspection checklist.')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                              related_name='maintained_schedules')
+    start_date = models.DateField(help_text='Recurrence anchor — first scheduled date.')
+    next_due_date = models.DateField(help_text='Next expected occurrence date (maintained by generator).')
+    last_generated_at = models.DateTimeField(null=True, blank=True)
+    generation_policy = models.CharField(max_length=20, choices=GENERATION_POLICIES,
+                                         default='catch_up')
+    version = models.PositiveSmallIntegerField(default=1,
+        help_text='Incremented when schedule parameters change; historical occurrences retain their snapshot.')
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name='created_schedules')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(asset__isnull=False, location__isnull=True) |
+                    models.Q(asset__isnull=True, location__isnull=False)
+                ),
+                name='schedule_has_exactly_one_target',
+            )
+        ]
+        ordering = ['next_due_date']
+
+    def __str__(self):
+        target = self.asset or self.location
+        return f'{self.title} · every {self.interval_days}d · {target}'
+
+
+class MaintenanceOccurrence(models.Model):
+    """One scheduled inspection instance generated from a MaintenanceSchedule.
+
+    The unique constraint on (schedule, due_date) makes generation idempotent:
+    get_or_create() plus the DB constraint prevent duplicates even under
+    concurrent workers.
+    """
+    schedule = models.ForeignKey(MaintenanceSchedule, on_delete=models.PROTECT,
+                                 related_name='occurrences')
+    due_date = models.DateField()
+    work_order = models.OneToOneField(WorkOrder, null=True, blank=True, on_delete=models.SET_NULL,
+                                      related_name='maintenance_occurrence')
+    status = models.CharField(max_length=20, choices=OCCURRENCE_STATES, default='pending')
+    schedule_version = models.PositiveSmallIntegerField(
+        help_text='Snapshot of schedule.version at generation time.')
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name='completed_occurrences')
+    skipped_at = models.DateTimeField(null=True, blank=True)
+    skip_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['schedule', 'due_date'],
+                                    name='unique_occurrence_per_schedule_date')
+        ]
+        ordering = ['due_date']
+
+    def __str__(self):
+        return f'{self.schedule.title} due {self.due_date} [{self.status}]'
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint C: Checklist results and maintenance findings
+# ---------------------------------------------------------------------------
+
+class ChecklistResult(models.Model):
+    """Completed inspection record for a MaintenanceOccurrence.
+
+    checklist_snapshot stores the template exactly as it was at submission —
+    changes to the schedule template do not rewrite past inspection records.
+    Items is a list of {id, label, checked, note}.
+    """
+    occurrence = models.OneToOneField(MaintenanceOccurrence, on_delete=models.PROTECT,
+                                      related_name='checklist_result')
+    checklist_snapshot = models.JSONField(
+        help_text='Copy of schedule.checklist_template at submission time.')
+    items = models.JSONField(
+        help_text='List of {id, label, checked, note} — one entry per checklist item.')
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                     related_name='checklist_results')
+    completed_at = models.DateTimeField(auto_now_add=True)
+    findings = models.TextField(blank=True,
+        help_text='Free-text summary of inspection findings; non-empty when has_findings is True.')
+    has_findings = models.BooleanField(default=False)
+    # Supervisor reopen audit fields.
+    reopened_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='reopened_checklists')
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    reopen_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-completed_at']
+
+    def __str__(self):
+        return f'Checklist for {self.occurrence} by {self.completed_by}'
+
+
+class MaintenanceFinding(models.Model):
+    """A fault discovered during an inspection that requires a follow-up repair.
+
+    Creates a WorkOrder directly (source='maintenance') — never a Complaint.
+    A Complaint represents a user-submitted report; a Finding is a technician
+    discovery. Using Complaint here would corrupt the complaint audit trail.
+    """
+    SEVERITIES = [
+        ('low', 'Low — monitor at next inspection'),
+        ('medium', 'Medium — schedule repair soon'),
+        ('high', 'High — repair within this week'),
+        ('critical', 'Critical — repair immediately'),
+    ]
+    checklist_result = models.ForeignKey(ChecklistResult, on_delete=models.PROTECT,
+                                         related_name='findings')
+    description = models.TextField()
+    severity = models.CharField(max_length=20, choices=SEVERITIES)
+    asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name='maintenance_findings')
+    repair_work_order = models.OneToOneField(WorkOrder, null=True, blank=True,
+                                             on_delete=models.SET_NULL,
+                                             related_name='maintenance_finding',
+                                             help_text='Repair WO generated from this finding (source=maintenance).')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Finding ({self.severity}) — {self.description[:60]}'
+
+
+# ---------------------------------------------------------------------------
+# M4 Sprint D: Shared incident linking
+# ---------------------------------------------------------------------------
+
+class IncidentLink(models.Model):
+    """Audit record for a coordinator-confirmed incident merge.
+
+    canonical: the incident whose work order survives and continues.
+    merged:    the incident whose work order is set to state='merged'.
+
+    All complaints of the merged incident are retained; their reporters
+    receive a notification and can follow the canonical work order's progress.
+    Circular links are prevented in the service layer.
+    """
+    canonical = models.ForeignKey(Incident, on_delete=models.PROTECT,
+                                  related_name='absorbed_incidents')
+    merged = models.ForeignKey(Incident, on_delete=models.PROTECT,
+                               related_name='merged_into_link')
+    linked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                  related_name='incident_links')
+    reason = models.TextField()
+    # Deadline audit: snapshot before and after reconciliation.
+    ack_deadline_before = models.DateTimeField()
+    ack_deadline_after = models.DateTimeField()
+    res_deadline_before = models.DateTimeField()
+    res_deadline_after = models.DateTimeField()
+    # Priority audit.
+    priority_before = models.CharField(max_length=20)
+    priority_after = models.CharField(max_length=20)
+    linked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['canonical', 'merged'],
+                                    name='unique_incident_link')
+        ]
+        ordering = ['-linked_at']
+
+    def __str__(self):
+        return f'Incident {self.merged_id} → canonical {self.canonical_id} by {self.linked_by}'
 
