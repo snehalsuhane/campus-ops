@@ -55,10 +55,18 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Submission idempotency, legal state transitions, assignment validation, required repair summaries, and optimistic revision checks.
 - Acknowledgement, progress, waiting-for-parts, resolution, reporter verification, and reopening.
 - Explicit provisional no-response policy closure after 72 hours, using an audited management command.
-- Basic rule-based priority and nearest configured owner routing; provisional response/resolution deadlines and overdue visibility.
+- Rule-based priority with full audit history and staff override; nearest configured owner routing; provisional response/resolution deadlines and overdue visibility.
+- Durable notification outbox with in-app and email delivery, retry backoff, and dead-letter handling.
+- In-app notification bell with live unread badge; email adapter using Django's mail backend.
+- Overdue sweep with three-level escalation chain; idempotent escalation events survive worker restarts.
+- Asset service history with repair records and fault recurrence detection (90-day canonical-aware window).
+- Preventive maintenance schedules with catch-up / skip-missed policies, checklist templates, and recurring occurrence generation.
+- Checklist-based inspections with immutable snapshots, finding tracking, and direct repair work order generation.
+- Shared incident linking with atomic merge, circular reference prevention, and strict deadline/priority reconciliation.
+- Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
-M1 (foundation) and M2 (first complete complaint journey) are implemented for this prototype. M3 is partial: **there is no notification outbox, email delivery, escalation worker, or automatic scheduler yet**. Critical/overdue counts are dashboard visibility, not evidence that a notification was delivered. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
+M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), and M4 (equipment history, maintenance, and incident linking) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
 
 ## Provisional workflow policy
 
