@@ -3,12 +3,14 @@ import json
 import os
 import tempfile
 from datetime import timedelta
+from unittest.mock import patch
 from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
+from automation.email_adapter import EmailDeliveryError
 from .models import (
     ActionLog, Asset, Attachment, ChecklistResult, Complaint, DeliveryAttempt,
     EscalationEvent, Incident, Location, MaintenanceFinding, MaintenanceOccurrence,
@@ -660,6 +662,7 @@ class M4MaintenanceAndLinkingTests(TestCase):
         StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
         StaffScope.objects.create(user=cls.engineer, location=cls.building)
         StaffScope.objects.create(user=cls.technician, location=cls.building)
+        ResponsibilityMapping.objects.create(location=cls.building, category='electrical', owner=cls.engineer)
         ResponsibilityMapping.objects.create(location=cls.building, category='lighting', owner=cls.engineer)
 
         cls.asset = Asset.objects.create(name='Corridor LED 40W', code='LED-M4-01', location=cls.room, category='lighting')
@@ -902,6 +905,195 @@ class Sprint5ENLPTests(TestCase):
         self.assertIn('hybrid_gate', payload)
         self.assertEqual(payload['dataset_summary']['leakage_count'], 0)
         self.assertEqual(payload['hybrid_gate']['priority']['critical_recall'], 1.0)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class HardeningAndResilienceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.coordinator = User.objects.create_user('coord_hard', password='password', first_name='Coord')
+        Profile.objects.create(user=cls.coordinator, role='coordinator')
+        cls.engineer = User.objects.create_user('eng_hard', password='password', first_name='Eng')
+        Profile.objects.create(user=cls.engineer, role='engineer')
+        cls.technician = User.objects.create_user('tech_hard', password='password', first_name='Tech')
+        Profile.objects.create(user=cls.technician, role='technician')
+        cls.other_tech = User.objects.create_user('tech_other', password='password', first_name='OtherTech')
+        Profile.objects.create(user=cls.other_tech, role='technician')
+        cls.reporter = User.objects.create_user('rep_hard', password='password', first_name='Reporter')
+        Profile.objects.create(user=cls.reporter, role='reporter')
+
+        cls.campus = Location.objects.create(name='Main Hardened Campus', kind='campus')
+        cls.building = Location.objects.create(name='Engineering Block', kind='building', parent=cls.campus)
+        cls.room = Location.objects.create(name='Lab 101', kind='room', parent=cls.building)
+
+        StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
+        StaffScope.objects.create(user=cls.engineer, location=cls.building)
+        StaffScope.objects.create(user=cls.technician, location=cls.building)
+        ResponsibilityMapping.objects.create(location=cls.building, category='electrical', owner=cls.engineer)
+
+        cls.asset = Asset.objects.create(
+            name='Precision Oscilloscope',
+            code='ASSET-OSC-01',
+            category='electrical',
+            location=cls.room,
+        )
+
+    def test_concurrent_idempotency_key_deduplication(self):
+        from operations.services import submit_complaint
+        payload = {
+            'title': 'Power fluctuation',
+            'description': 'Voltage spike observed in lab supply.',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }
+        # First call with idempotency key
+        c1, created1 = submit_complaint(self.reporter, payload, key='idem-key-test-01')
+        self.assertTrue(created1)
+        # Re-running with identical key (simulating network retry or concurrent request)
+        c2, created2 = submit_complaint(self.reporter, payload, key='idem-key-test-01')
+        self.assertFalse(created2)
+        self.assertEqual(c1.pk, c2.pk)
+        self.assertEqual(c1.reference, c2.reference)
+        # Verify exactly one complaint and incident created
+        self.assertEqual(Complaint.objects.filter(idempotency_key='idem-key-test-01').count(), 1)
+
+    def test_optimistic_locking_stale_revision_conflict(self):
+        from operations.services import submit_complaint, apply_action, ApiError
+        c, _ = submit_complaint(self.reporter, {
+            'title': 'Loose socket',
+            'description': 'Socket plate is cracked and loose.',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='idem-socket-01')
+        wo = c.incident.work_order
+        # Assign to technician
+        apply_action(self.coordinator, c, {
+            'action': 'assign', 'assignee_id': self.technician.pk,
+            'revision': wo.revision, 'note': 'Assigning to tech',
+        })
+        wo.refresh_from_db()
+        current_rev = wo.revision
+
+        # Simulate concurrent update: Actor A updates revision
+        apply_action(self.technician, c, {
+            'action': 'acknowledge', 'revision': current_rev, 'note': 'Acknowledged by tech',
+        })
+        wo.refresh_from_db()
+        self.assertEqual(wo.revision, current_rev + 1)
+
+        # Actor B attempts to update using stale revision (current_rev)
+        with self.assertRaises(ApiError) as ctx:
+            apply_action(self.technician, c, {
+                'action': 'start', 'revision': current_rev, 'note': 'Starting work',
+            })
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_outbox_dead_letter_promotion(self):
+        from operations.services import submit_complaint, queue_notification
+        from automation.tasks import process_outbox, MAX_ATTEMPTS_NORMAL
+        c, _ = submit_complaint(self.reporter, {
+            'title': 'Test alert',
+            'description': 'Testing outbox dead letter transition',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='idem-outbox-01')
+        wo = c.incident.work_order
+        user_with_bad_email = get_user_model().objects.create_user('bad_email_user', email='invalid@domain.invalid')
+        queue_notification(wo, 'WORK_ORDER_ASSIGNED', user_with_bad_email, 'email', complaint_ref=c.reference)
+        outbox_item = NotificationOutbox.objects.filter(recipient=user_with_bad_email).first()
+        self.assertIsNotNone(outbox_item)
+
+        # Mock email failure and simulate retries until max attempts reached
+        with patch('automation.email_adapter.send_notification_email', side_effect=EmailDeliveryError('SMTP host unreachable')):
+            for _ in range(MAX_ATTEMPTS_NORMAL):
+                outbox_item.refresh_from_db()
+                outbox_item.next_retry_at = timezone.now() - timedelta(seconds=1)
+                outbox_item.save(update_fields=['next_retry_at'])
+                process_outbox(batch_size=10)
+
+        outbox_item.refresh_from_db()
+        self.assertEqual(outbox_item.status, 'dead_letter')
+        self.assertEqual(outbox_item.attempts, MAX_ATTEMPTS_NORMAL)
+        self.assertIn('SMTP host unreachable', outbox_item.last_error)
+
+    def test_overdue_sweep_restart_crash_idempotency(self):
+        from operations.services import submit_complaint
+        from automation.tasks import sweep_overdue, _fire_escalation
+        c, _ = submit_complaint(self.reporter, {
+            'title': 'Urgent fault',
+            'description': 'Machine emitting high heat',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='idem-sweep-01')
+        wo = c.incident.work_order
+        # Make ack overdue
+        overdue_time = timezone.now() - timedelta(hours=2)
+        WorkOrder.objects.filter(pk=wo.pk).update(acknowledgement_due=overdue_time)
+        wo.refresh_from_db()
+
+        # First sweep creates escalation event at level 0
+        counts1 = sweep_overdue()
+        self.assertEqual(counts1['ack_escalations'], 1)
+        self.assertEqual(EscalationEvent.objects.filter(work_order=wo, escalation_level=0).count(), 1)
+
+        # Idempotent retry of level 0: event_key collision prevents duplicate
+        duplicate_fired = _fire_escalation(wo, 'ack', 0, timezone.now())
+        self.assertFalse(duplicate_fired)
+        self.assertEqual(EscalationEvent.objects.filter(work_order=wo, escalation_level=0).count(), 1)
+
+        # After advancing through levels 1 and 2, capped escalation fires 0 additional events
+        sweep_overdue()  # Level 1
+        sweep_overdue()  # Level 2
+        counts_capped = sweep_overdue()  # Capped (> 2)
+        self.assertEqual(counts_capped['ack_escalations'], 0)
+        self.assertEqual(EscalationEvent.objects.filter(work_order=wo).count(), 3)
+
+    def test_maintenance_occurrence_restart_crash_idempotency(self):
+        from operations.models import MaintenanceSchedule, MaintenanceOccurrence
+        from automation.tasks import generate_maintenance_occurrences
+        schedule = MaintenanceSchedule.objects.create(
+            title='Monthly Calibration',
+            asset=self.asset,
+            category='electrical',
+            interval_days=30,
+            start_date=timezone.localdate(),
+            next_due_date=timezone.localdate(),
+            created_by=self.coordinator,
+            owner=self.engineer,
+        )
+
+        counts1 = generate_maintenance_occurrences()
+        self.assertEqual(counts1['occurrences_created'], 1)
+        self.assertEqual(MaintenanceOccurrence.objects.filter(schedule=schedule).count(), 1)
+
+        # Crash & restart simulation: re-running generator on the same day
+        counts2 = generate_maintenance_occurrences()
+        self.assertEqual(counts2['occurrences_created'], 0)
+        self.assertEqual(MaintenanceOccurrence.objects.filter(schedule=schedule).count(), 1)
+
+    def test_technician_cross_scope_action_forbidden(self):
+        from operations.services import submit_complaint, apply_action, ApiError
+        c, _ = submit_complaint(self.reporter, {
+            'title': 'Restricted work',
+            'description': 'Task assigned to one technician cannot be acted on by another.',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='idem-cross-tech-01')
+        wo = c.incident.work_order
+        apply_action(self.coordinator, c, {
+            'action': 'assign', 'assignee_id': self.technician.pk,
+            'revision': wo.revision, 'note': 'Assigned to tech',
+        })
+        wo.refresh_from_db()
+
+        # other_tech attempts to acknowledge work assigned to technician
+        with self.assertRaises(ApiError) as ctx:
+            apply_action(self.other_tech, c, {
+                'action': 'acknowledge', 'revision': wo.revision, 'note': 'Unauthorized ack',
+            })
+        self.assertEqual(ctx.exception.status, 403)
+
 
 
 
