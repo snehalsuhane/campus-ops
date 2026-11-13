@@ -9,8 +9,17 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
-from .models import ActionLog, Asset, Attachment, Complaint, Incident, Location, Profile, ReportRun, ResponsibilityMapping, StaffScope, WorkOrder
-from .services import calculate_period_metrics, close_unverified, descendants_and_self
+from .models import (
+    ActionLog, Asset, Attachment, ChecklistResult, Complaint, DeliveryAttempt,
+    EscalationEvent, Incident, Location, MaintenanceFinding, MaintenanceOccurrence,
+    MaintenanceSchedule, Notification, NotificationOutbox, PriorityDecision,
+    Profile, ReportRun, ResponsibilityMapping, StaffScope, WorkOrder,
+)
+from .services import (
+    asset_history, calculate_period_metrics, close_unverified,
+    create_maintenance_finding, descendants_and_self, link_incidents,
+)
+from automation.tasks import generate_maintenance_occurrences, process_outbox, sweep_overdue
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -486,5 +495,293 @@ class Sprint5BReportingTests(TestCase):
         self.assertEqual(self.client.post('/api/reports/runs', payload, content_type='application/json').status_code, 403)
         self.assertEqual(self.client.get('/api/reports/runs').status_code, 403)
         self.assertEqual(self.client.get('/api/reports/runs/1/download').status_code, 403)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class M3TriageAndEscalationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.coordinator = User.objects.create_user('coord_m3', password='password', first_name='Coordinator')
+        Profile.objects.create(user=cls.coordinator, role='coordinator')
+        cls.engineer = User.objects.create_user('eng_m3', password='password', first_name='Engineer')
+        Profile.objects.create(user=cls.engineer, role='engineer')
+        cls.reporter = User.objects.create_user('rep_m3', password='password', first_name='Reporter')
+        Profile.objects.create(user=cls.reporter, role='reporter')
+
+        cls.campus = Location.objects.create(name='Campus M3', kind='campus')
+        cls.building = Location.objects.create(name='Block M3', kind='building', parent=cls.campus)
+        cls.room = Location.objects.create(name='Room M301', kind='room', parent=cls.building)
+
+        StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
+        StaffScope.objects.create(user=cls.engineer, location=cls.building)
+        ResponsibilityMapping.objects.create(
+            location=cls.building, category='electrical', owner=cls.engineer,
+            backup=cls.coordinator, escalation_contact=cls.coordinator
+        )
+
+    def setUp(self):
+        self.client = Client()
+
+    def test_priority_rules_safety_keywords(self):
+        from .services import submit_complaint
+        complaint, _ = submit_complaint(self.reporter, {
+            'title': 'Sparks from electrical socket',
+            'description': 'Heavy electric sparks and burning smell from power outlet',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='m3-sparks')
+        wo = complaint.incident.work_order
+        self.assertEqual(wo.priority, 'critical')
+        self.assertTrue('safety' in wo.priority_reason.lower() or 'hazard' in wo.priority_reason.lower())
+
+    def test_priority_override_audit(self):
+        from .services import submit_complaint, apply_action
+        complaint, _ = submit_complaint(self.reporter, {
+            'title': 'Routine light replacement',
+            'description': 'The ceiling tube is dim and needs replacement',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='m3-override')
+        wo = complaint.incident.work_order
+        self.assertEqual(wo.priority, 'normal')
+
+        # Coordinator overrides priority to urgent
+        res = apply_action(self.coordinator, complaint, {
+            'action': 'change_priority',
+            'revision': wo.revision,
+            'new_priority': 'urgent',
+            'note': 'Classroom has exams scheduled tomorrow morning',
+        })
+        wo.refresh_from_db()
+        self.assertEqual(wo.priority, 'urgent')
+        self.assertTrue(PriorityDecision.objects.filter(
+            work_order=wo, priority='urgent', source='coordinator'
+        ).exists())
+
+    def test_outbox_queue_and_delivery(self):
+        from .services import queue_notification
+        from .services import submit_complaint
+        complaint, _ = submit_complaint(self.reporter, {
+            'title': 'Water leaking',
+            'description': 'Leakage observed under the washbasin pipe',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='m3-outbox')
+        wo = complaint.incident.work_order
+
+        # Queue notification via outbox
+        queue_notification(
+            wo, 'TASK_ASSIGNED', self.engineer, 'inapp',
+            payload={'title': complaint.title, 'reference': complaint.reference},
+            complaint_ref=complaint.reference,
+        )
+        self.assertGreaterEqual(NotificationOutbox.objects.filter(recipient=self.engineer, status='pending').count(), 1)
+
+        # Process outbox
+        counts = process_outbox()
+        self.assertGreaterEqual(counts['sent'], 1)
+        self.assertGreaterEqual(NotificationOutbox.objects.filter(recipient=self.engineer, status='sent').count(), 1)
+        self.assertEqual(NotificationOutbox.objects.filter(recipient=self.engineer, status='pending').count(), 0)
+        self.assertTrue(Notification.objects.filter(recipient=self.engineer, complaint_ref=complaint.reference).exists())
+        self.assertTrue(DeliveryAttempt.objects.filter(outcome='success').exists())
+
+    def test_sweep_overdue_and_escalation_idempotency(self):
+        from .services import submit_complaint
+        from automation.tasks import _fire_escalation
+        complaint, _ = submit_complaint(self.reporter, {
+            'title': 'Urgent AC fault',
+            'description': 'Server room cooling has stopped completely',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+        }, key='m3-escalation')
+        wo = complaint.incident.work_order
+        # Backdate acknowledgement_due to trigger escalation
+        WorkOrder.objects.filter(pk=wo.pk).update(
+            acknowledgement_due=timezone.now() - timedelta(minutes=15)
+        )
+        wo.refresh_from_db()
+
+        # Sweep overdue
+        res = sweep_overdue()
+        self.assertGreaterEqual(res['ack_escalations'], 1)
+        self.assertTrue(EscalationEvent.objects.filter(work_order=wo, threshold_type='ack', escalation_level=0).exists())
+
+        # Calling _fire_escalation directly for the same level is strictly idempotent
+        duplicate_fired = _fire_escalation(wo, 'ack', 0, timezone.now())
+        self.assertFalse(duplicate_fired)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class M4MaintenanceAndLinkingTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.coordinator = User.objects.create_user('coord_m4', password='password', first_name='Coordinator')
+        Profile.objects.create(user=cls.coordinator, role='coordinator')
+        cls.engineer = User.objects.create_user('eng_m4', password='password', first_name='Engineer')
+        Profile.objects.create(user=cls.engineer, role='engineer')
+        cls.technician = User.objects.create_user('tech_m4', password='password', first_name='Technician')
+        Profile.objects.create(user=cls.technician, role='technician')
+        cls.reporter = User.objects.create_user('rep_m4', password='password', first_name='Reporter')
+        Profile.objects.create(user=cls.reporter, role='reporter')
+
+        cls.campus = Location.objects.create(name='Campus M4', kind='campus')
+        cls.building = Location.objects.create(name='Block M4', kind='building', parent=cls.campus)
+        cls.room = Location.objects.create(name='Room M401', kind='room', parent=cls.building)
+
+        StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
+        StaffScope.objects.create(user=cls.engineer, location=cls.building)
+        StaffScope.objects.create(user=cls.technician, location=cls.building)
+        ResponsibilityMapping.objects.create(location=cls.building, category='lighting', owner=cls.engineer)
+
+        cls.asset = Asset.objects.create(name='Corridor LED 40W', code='LED-M4-01', location=cls.room, category='lighting')
+
+    def setUp(self):
+        self.client = Client()
+
+    def test_asset_history_and_90_day_recurrence(self):
+        from .services import submit_complaint, apply_action
+        # Create and resolve 3 complaints on this asset
+        for i in range(1, 4):
+            c, _ = submit_complaint(self.reporter, {
+                'title': f'LED Fitting defect #{i}',
+                'description': f'Fitting failed again recurrence test #{i}',
+                'category': 'lighting',
+                'location_id': self.room.pk,
+                'asset_id': self.asset.pk,
+            }, key=f'm4-rec-{i}')
+            wo = c.incident.work_order
+            apply_action(self.engineer, c, {'action': 'acknowledge', 'revision': wo.revision})
+            wo.refresh_from_db()
+            apply_action(self.engineer, c, {'action': 'start', 'revision': wo.revision})
+            wo.refresh_from_db()
+            apply_action(self.engineer, c, {'action': 'resolve', 'revision': wo.revision, 'note': f'Fixed fault #{i}'})
+            wo.refresh_from_db()
+            apply_action(self.reporter, c, {'action': 'verify', 'revision': wo.revision})
+
+        history = asset_history(self.asset.pk, self.coordinator)
+        self.assertEqual(history['total'], 3)
+        self.assertEqual(history['recent_incident_count'], 3)
+        self.assertTrue(history['recurrence_flag'])
+
+    def test_preventive_maintenance_occurrence_generation(self):
+        schedule = MaintenanceSchedule.objects.create(
+            title='Monthly LED Inspection',
+            category='lighting',
+            interval_days=30,
+            location=self.building,
+            owner=self.engineer,
+            created_by=self.coordinator,
+            start_date=timezone.now().date(),
+            next_due_date=timezone.now().date(),
+            generation_policy='catch_up',
+            checklist_template=[{'id': 'c1', 'label': 'Check diffuser', 'required': True}],
+        )
+        counts = generate_maintenance_occurrences()
+        self.assertGreaterEqual(counts['occurrences_created'], 1)
+        occ = MaintenanceOccurrence.objects.filter(schedule=schedule).first()
+        self.assertIsNotNone(occ)
+        self.assertIsNotNone(occ.work_order_id)
+        wo = WorkOrder.objects.get(pk=occ.work_order_id)
+        self.assertEqual(wo.source, 'maintenance')
+
+        # Idempotency check: running again generates 0 duplicates
+        counts2 = generate_maintenance_occurrences()
+        self.assertEqual(counts2['occurrences_created'], 0)
+
+    def test_checklist_submission_and_snapshot(self):
+        from .services import submit_checklist
+        schedule = MaintenanceSchedule.objects.create(
+            title='Quarterly Fitting Inspection',
+            category='lighting',
+            interval_days=90,
+            location=self.building,
+            owner=self.engineer,
+            created_by=self.coordinator,
+            start_date=timezone.now().date(),
+            next_due_date=timezone.now().date(),
+            checklist_template=[{'id': 'chk_volt', 'label': 'Measure voltage', 'required': True}],
+        )
+        generate_maintenance_occurrences()
+        occ = MaintenanceOccurrence.objects.filter(schedule=schedule).first()
+
+        res = submit_checklist(self.technician, occ.pk, {
+            'items': [{'id': 'chk_volt', 'checked': True}],
+            'findings': 'Voltage fluctuation observed on phase 2',
+        })
+        occ.refresh_from_db()
+        self.assertEqual(occ.status, 'completed')
+        self.assertIsNotNone(occ.checklist_result)
+        self.assertTrue(occ.checklist_result.has_findings)
+        self.assertEqual(occ.checklist_result.findings, 'Voltage fluctuation observed on phase 2')
+
+    def test_maintenance_finding_creates_repair_order(self):
+        schedule = MaintenanceSchedule.objects.create(
+            title='Emergency Light Inspection',
+            category='lighting',
+            interval_days=60,
+            location=self.building,
+            owner=self.engineer,
+            created_by=self.coordinator,
+            start_date=timezone.now().date(),
+            next_due_date=timezone.now().date(),
+            checklist_template=[],
+        )
+        generate_maintenance_occurrences()
+        occ = MaintenanceOccurrence.objects.filter(schedule=schedule).first()
+        from .services import submit_checklist
+        submit_checklist(self.technician, occ.pk, {
+            'items': [],
+            'findings': 'Battery dead',
+        })
+        occ.refresh_from_db()
+
+        finding = create_maintenance_finding(self.technician, occ.checklist_result.pk, {
+            'description': 'Replace dead backup battery pack',
+            'severity': 'critical',
+            'create_repair': True,
+        })
+        self.assertIsNotNone(finding.repair_work_order)
+        self.assertEqual(finding.repair_work_order.source, 'maintenance')
+        self.assertEqual(finding.repair_work_order.priority, 'critical')
+
+    def test_incident_linking_circular_and_stricter_deadline(self):
+        from .services import submit_complaint
+        c1, _ = submit_complaint(self.reporter, {
+            'title': 'Hall light out', 'description': 'Main hall light not working',
+            'category': 'lighting', 'location_id': self.room.pk,
+        }, key='m4-link-1')
+        c2, _ = submit_complaint(self.reporter, {
+            'title': 'Hall light dark', 'description': 'Hallway completely dark',
+            'category': 'lighting', 'location_id': self.room.pk,
+        }, key='m4-link-2')
+        c3, _ = submit_complaint(self.reporter, {
+            'title': 'Hall light flicker', 'description': 'Hall light is flickering violently',
+            'category': 'lighting', 'location_id': self.room.pk,
+        }, key='m4-link-3')
+
+        wo1 = c1.incident.work_order
+        wo2 = c2.incident.work_order
+        wo3 = c3.incident.work_order
+
+        # Set wo2 to have a stricter resolution deadline than wo1
+        stricter_deadline = timezone.now() + timedelta(hours=3)
+        WorkOrder.objects.filter(pk=wo2.pk).update(resolution_due=stricter_deadline)
+
+        # Merge c2 into c1
+        link_incidents(self.coordinator, c1.incident_id, c2.incident_id, 'Duplicate reporting')
+        wo1.refresh_from_db()
+        # Stricter deadline inherited
+        self.assertEqual(wo1.resolution_due, stricter_deadline)
+
+        # Merge c3 into c1
+        link_incidents(self.coordinator, c1.incident_id, c3.incident_id, 'Another duplicate report')
+
+        # Circular merge attempt: merging root canonical c1 into merged c3 should fail
+        from .services import ApiError
+        with self.assertRaises(ApiError):
+            link_incidents(self.coordinator, c3.incident_id, c1.incident_id, 'Circular link test')
+
 
 

@@ -308,6 +308,7 @@ def submit_complaint(user, data, key, photo=None):
             incident=incident,
             assignee=owner,
             source='complaint',
+            asset=asset,
             state='assigned' if owner else 'submitted',
             acknowledgement_due=now + timedelta(hours=hours[0]),
             resolution_due=now + timedelta(hours=hours[1]),
