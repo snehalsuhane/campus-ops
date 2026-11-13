@@ -11,6 +11,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY campusops campusops
 COPY operations operations
+COPY automation automation
 COPY manage.py manage.py
 COPY --from=frontend /build/frontend/dist frontend/dist
 RUN mkdir -p data
