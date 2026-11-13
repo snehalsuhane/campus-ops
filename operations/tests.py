@@ -784,4 +784,98 @@ class M4MaintenanceAndLinkingTests(TestCase):
             link_incidents(self.coordinator, c3.incident_id, c1.incident_id, 'Circular link test')
 
 
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class Sprint5ENLPTests(TestCase):
+    """Stage 6: Unit tests for incident-aware splitting, NLP classifier, and hybrid triage gate."""
+
+    def test_incident_aware_split_no_leakage(self):
+        from operations.classifier import ComplaintRecord, incident_aware_split
+        records = [
+            # Incident 1 (canonical 101) has 3 complaints
+            ComplaintRecord(1, 'Sparks A', 'Sparking wall outlet', 'Lab 1', 'electrical', 'critical', 101, 101),
+            ComplaintRecord(2, 'Sparks B', 'Blue sparks from socket', 'Lab 1', 'electrical', 'critical', 102, 101),
+            ComplaintRecord(3, 'Sparks C', 'Outlet burning smell', 'Lab 1', 'electrical', 'critical', 103, 101),
+            # Incident 2 (canonical 201) has 2 complaints
+            ComplaintRecord(4, 'Leak A', 'Pipe leaking', 'Bath 1', 'plumbing', 'normal', 201, 201),
+            ComplaintRecord(5, 'Leak B', 'Flooding bath floor', 'Bath 1', 'plumbing', 'normal', 202, 201),
+            # Incident 3, 4, 5 single complaints
+            ComplaintRecord(6, 'AC off', 'Server AC warm', 'Server Room', 'hvac', 'urgent', 301, 301),
+            ComplaintRecord(7, 'Light dim', 'Corridor tube dead', 'Hall 2', 'lighting', 'normal', 401, 401),
+            ComplaintRecord(8, 'Door stuck', 'Handle broken', 'Room 12', 'other', 'normal', 501, 501),
+        ]
+        train_set, test_set = incident_aware_split(records, test_size=0.3, seed=42)
+        self.assertGreater(len(train_set), 0)
+        self.assertGreater(len(test_set), 0)
+
+        train_incidents = {r.canonical_incident_id for r in train_set}
+        test_incidents = {r.canonical_incident_id for r in test_set}
+
+        # Guarantees ZERO data leakage between duplicate/merged tickets
+        self.assertEqual(len(train_incidents.intersection(test_incidents)), 0)
+
+    def test_tfidf_vectorizer_and_classifier(self):
+        from operations.classifier import TextClassifier, get_curated_seed_dataset
+        data = get_curated_seed_dataset()
+        texts = [r.clean_text for r in data]
+        labels = [r.category for r in data]
+
+        classifier = TextClassifier().fit(texts, labels)
+        pred, conf = classifier.predict_single('Continuous water dripping from bathroom pipe faucet')
+        self.assertEqual(pred, 'plumbing')
+        self.assertGreater(conf, 0.0)
+        self.assertLessEqual(conf, 1.0)
+
+        # Predict probability distribution sums to 1.0
+        proba = classifier.predict_single_proba('Ceiling tube light fixture dark')
+        self.assertAlmostEqual(sum(proba.values()), 1.0, places=4)
+
+    def test_safety_override_guarantees_100_percent_critical_recall(self):
+        from operations.classifier import HybridTriageGate, TextClassifier, get_curated_seed_dataset
+        data = get_curated_seed_dataset()
+        cat_model = TextClassifier().fit([r.clean_text for r in data], [r.category for r in data])
+        prio_model = TextClassifier().fit([r.clean_text for r in data], [r.priority for r in data])
+
+        gate = HybridTriageGate(cat_model, prio_model, confidence_threshold=0.80)
+
+        # Dangerous complaint with safety-critical keywords
+        decision = gate.triage('Sparks and smoke from distribution board', 'Dense electrical smoke detected', 'Hostel 1')
+        self.assertEqual(decision.priority, 'critical')
+        self.assertEqual(decision.priority_source, 'safety_rule_override')
+        self.assertEqual(decision.priority_confidence, 1.0)
+        self.assertFalse(decision.requires_human_review)
+
+        # Elevator trapped passengers emergency
+        decision2 = gate.triage('Elevator stuck', 'Passengers trapped inside lift car alarm bell ringing', 'Library')
+        self.assertEqual(decision2.priority, 'critical')
+        self.assertEqual(decision2.priority_source, 'safety_rule_override')
+
+    def test_confidence_gating_routes_ambiguous_to_human_review(self):
+        from operations.classifier import HybridTriageGate, TextClassifier, get_curated_seed_dataset
+        data = get_curated_seed_dataset()
+        cat_model = TextClassifier().fit([r.clean_text for r in data], [r.category for r in data])
+        prio_model = TextClassifier().fit([r.clean_text for r in data], [r.priority for r in data])
+
+        gate = HybridTriageGate(cat_model, prio_model, confidence_threshold=0.80)
+
+        # Ambiguous complaint with low confidence
+        decision = gate.triage('Strange sensation in partition wall', 'Vibration felt when touching plasterboard', 'Corridor')
+        self.assertTrue(decision.requires_human_review)
+        self.assertIn('review queue', decision.review_reason.lower())
+
+    def test_evaluate_nlp_management_command(self):
+        import json
+        from io import StringIO
+        out = StringIO()
+        call_command('evaluate_nlp', seed=True, json=True, stdout=out)
+        payload = json.loads(out.getvalue())
+
+        self.assertIn('dataset_summary', payload)
+        self.assertIn('rule_baseline', payload)
+        self.assertIn('ml_model', payload)
+        self.assertIn('hybrid_gate', payload)
+        self.assertEqual(payload['dataset_summary']['leakage_count'], 0)
+        self.assertEqual(payload['hybrid_gate']['priority']['critical_recall'], 1.0)
+
+
+
 
