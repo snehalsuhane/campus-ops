@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 from functools import wraps
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
@@ -10,13 +11,15 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from .models import (
     Asset, Attachment, CATEGORIES, EscalationEvent, Incident, Location,
-    Notification, PriorityDecision, Profile, STATES, WorkOrder,
+    Notification, PriorityDecision, Profile, ReportRun, STATES, WorkOrder,
 )
 from .services import (
-    ApiError, apply_action, asset_history, create_maintenance_finding,
-    create_maintenance_schedule, has_scope, link_incidents, person, role,
+    ApiError, apply_action, asset_history, calculate_period_metrics,
+    create_maintenance_finding, create_maintenance_schedule, create_report_run,
+    execute_report_run, has_scope, link_incidents, person, role,
     submit_complaint, submit_checklist, summary, visible_complaints,
-    _occurrence_dict, _priority_decision_dict, _recurrence_flag, _schedule_dict,
+    _occurrence_dict, _priority_decision_dict, _recurrence_flag,
+    _report_run_dict, _schedule_dict,
 )
 
 
@@ -532,3 +535,86 @@ def incident_link(request, incident_id):
         raise ApiError('A reason is required when linking incidents.')
     result = link_incidents(request.user, incident_id, merge_id, reason)
     return JsonResponse(result, status=200)
+
+
+# ---------------------------------------------------------------------------
+# M5: Management Analytics, Metrics, and Export Views
+# ---------------------------------------------------------------------------
+
+@api
+@require_http_methods(['GET'])
+def reports_metrics(request):
+    """Returns calculated period metrics for analytics dashboards."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to view management metrics.', 403)
+
+    start_date = request.GET.get('start_date')
+    end_date = request.GET.get('end_date')
+    location_id = request.GET.get('location_id')
+    category = request.GET.get('category')
+
+    metrics = calculate_period_metrics(
+        request.user,
+        start_date=start_date,
+        end_date=end_date,
+        location_id=int(location_id) if location_id and location_id.isdigit() else None,
+        category=category or None,
+    )
+    return JsonResponse({'metrics': metrics})
+
+
+@api
+@require_http_methods(['GET', 'POST'])
+def reports_runs(request):
+    """Lists previous report runs or triggers an asynchronous report export."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to access report exports.', 403)
+
+    if request.method == 'GET':
+        if role(request.user) in ['coordinator', 'administrator']:
+            runs = ReportRun.objects.select_related('requested_by').all()[:50]
+        else:
+            runs = ReportRun.objects.filter(requested_by=request.user).select_related('requested_by')[:50]
+        return JsonResponse({'results': [_report_run_dict(r) for r in runs]})
+
+    # POST: create and run export
+    data = body(request)
+    report_type = data.get('report_type', 'monthly_service')
+    export_format = data.get('export_format', 'csv')
+    parameters = data.get('parameters', {})
+
+    run = create_report_run(
+        request.user,
+        report_type=report_type,
+        export_format=export_format,
+        parameters=parameters,
+    )
+    run = execute_report_run(run.pk)
+    return JsonResponse({'report_run': _report_run_dict(run)}, status=201)
+
+
+@api
+@require_http_methods(['GET'])
+def reports_download(request, run_id):
+    """Streams the generated report file to the client with permission checks."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to download report exports.', 403)
+
+    try:
+        run = ReportRun.objects.select_related('requested_by').get(pk=run_id)
+    except ReportRun.DoesNotExist:
+        raise ApiError('Report run not found.', 404)
+
+    # Permission check: coordinators/administrators or the user who requested it
+    if role(request.user) not in ['coordinator', 'administrator'] and run.requested_by != request.user:
+        raise ApiError('You do not have permission to download this report.', 403)
+
+    if run.status != 'completed' or not run.file_path or not os.path.exists(run.file_path):
+        raise ApiError('Report file is not ready or does not exist.', 404)
+
+    filename = os.path.basename(run.file_path)
+    content_type = 'text/csv' if run.export_format == 'csv' else 'application/json'
+    response = FileResponse(open(run.file_path, 'rb'), content_type=content_type)
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+

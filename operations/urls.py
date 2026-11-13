@@ -28,6 +28,10 @@ urlpatterns = [
     # M4 Sprint D: incident linking
     path('incidents/<int:incident_id>', views.incident_detail),
     path('incidents/<int:incident_id>/link', views.incident_link),
+    # M5: reporting and analytics endpoints
+    path('reports/metrics', views.reports_metrics),
+    path('reports/runs', views.reports_runs),
+    path('reports/runs/<int:run_id>/download', views.reports_download),
 ]
 
 
