@@ -13,6 +13,8 @@ type InAppNotification = { id: number; event_type: string; message: string; read
 type MaintenanceSchedule = { id: number; title: string; description: string; category: string; interval_days: number; asset_id: number | null; location_id: number | null; owner: Person; start_date: string; next_due_date: string; generation_policy: string; version: number; active: boolean; checklist_template: { id: string; label: string; required: boolean }[]; created_at: string };
 type MaintenanceOccurrence = { id: number; schedule_id: number; schedule_title: string; due_date: string; status: string; work_order_id: number | null; completed_at: string | null; completed_by: Person | null; skipped_at: string | null; skip_reason: string; has_checklist: boolean; overdue?: boolean; checklist_result?: { id: number; items: { id: string; checked: boolean; note?: string }[]; findings: string; has_findings: boolean; completed_by: Person | null; created_at: string } };
 type AssetHistory = { asset: { id: number; name: string; code: string; category: string; manufacturer: string; model_number: string; installed_at: string | null; is_active: boolean }; history: { work_order_id: number; reference: string; source: string; source_key: string; priority: string; state: string; assignee: Person | null; root_cause: string; resolution_notes: string; resolved_at: string | null; created_at: string }[]; total: number; open: number; recurrence_flag: boolean; recent_incident_count: number; recurrence_window_days: number };
+type PeriodMetrics = { period: { start: string; end: string }; volume: { total_complaints: number; total_incidents: number; deduplication_ratio: number; reopened_count: number; reopened_rate: number }; service_levels: { median_acknowledgement_hours: number | null; median_resolution_hours: number | null; sla_compliance_rate: number; sla_eligible_count: number; sla_compliant_count: number }; maintenance: { due_count: number; completed_count: number; compliance_rate: number }; breakdowns: { by_category: { category: string; count: number }[]; by_state: { state: string; count: number }[]; by_priority: { priority: string; count: number }[] } };
+type ReportRunEntry = { id: number; report_type: string; report_type_display: string; export_format: string; status: string; parameters: Record<string, any>; file_size_bytes: number; row_count: number; error_message: string | null; requested_by: Person; created_at: string | null; completed_at: string | null; has_file: boolean };
 
 const paths: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
@@ -34,6 +36,8 @@ const paths: Record<string, ReactNode> = {
   menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
   wrench: <><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/></>,
   link2: <><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/></>,
+  chart: <><path d="M18 20V10M12 20V4M6 20v-6"/><path d="M3 20h18"/></>,
+  download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>,
 };
 function Icon({ name, size = 20 }: { name: string; size?: number }) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.file}</svg>; }
 function Mark() { return <span className="brand-mark" aria-hidden="true"><i/><i/><i/><i/></span>; }
@@ -377,6 +381,453 @@ function OccurrenceModal({ occ, onClose, onRefresh }: { occ: MaintenanceOccurren
   </Modal>;
 }
 
+function ExportModal({
+  registry,
+  defaultDates,
+  onClose,
+  onCreated,
+}: {
+  registry: Registry;
+  defaultDates: { start: string; end: string };
+  onClose: () => void;
+  onCreated: (run: ReportRunEntry) => void;
+}) {
+  const [reportType, setReportType] = useState('monthly_service');
+  const [format, setFormat] = useState('csv');
+  const [startDate, setStartDate] = useState(defaultDates.start);
+  const [endDate, setEndDate] = useState(defaultDates.end);
+  const [locationId, setLocationId] = useState('');
+  const [category, setCategory] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function submitExport(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr('');
+    try {
+      const params: Record<string, any> = {};
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+      if (locationId) params.location_id = Number(locationId);
+      if (category) params.category = category;
+
+      const res = await api<{ report_run: ReportRunEntry }>('reports/runs', {
+        method: 'POST',
+        body: JSON.stringify({
+          report_type: reportType,
+          export_format: format,
+          parameters: params,
+        }),
+      });
+      onCreated(res.report_run);
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Generate period report" eyebrow="AUDITABLE DATA EXPORT" onClose={onClose}>
+      <form onSubmit={submitExport} className="complaint-form">
+        <label>
+          Report type
+          <select value={reportType} onChange={e => setReportType(e.target.value)}>
+            <option value="monthly_service">Monthly SLA &amp; Service Trends</option>
+            <option value="weekly_operational">Weekly Operational Summary</option>
+            <option value="raw_complaints">Complaints &amp; Incidents Ledger</option>
+            <option value="maintenance_compliance">Preventive Maintenance Ledger</option>
+          </select>
+        </label>
+        <div className="form-row">
+          <label>
+            Export format
+            <select value={format} onChange={e => setFormat(e.target.value)}>
+              <option value="csv">CSV (.csv)</option>
+              <option value="json">JSON (.json)</option>
+            </select>
+          </label>
+          <label>
+            Category <span className="optional">(optional)</span>
+            <select value={category} onChange={e => setCategory(e.target.value)}>
+              <option value="">All categories</option>
+              {registry.categories.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="form-row">
+          <label>
+            Start date
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} required />
+          </label>
+          <label>
+            End date
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} required />
+          </label>
+        </div>
+        <label>
+          Location <span className="optional">(optional)</span>
+          <select value={locationId} onChange={e => setLocationId(e.target.value)}>
+            <option value="">Campus-wide</option>
+            {registry.locations.filter(l => ['building', 'room'].includes(l.kind)).map(l => (
+              <option key={l.id} value={l.id}>{l.full_name}</option>
+            ))}
+          </select>
+        </label>
+        {err && <div className="error">{err}</div>}
+        <div className="modal-footer">
+          <span className="muted">Reports are saved to protected storage.</span>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'Generating…' : 'Generate export'}
+            <Icon name="download" size={17} />
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ReportsPage({ user, registry }: { user: Person; registry: Registry }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+
+  const [preset, setPreset] = useState<'7d' | '30d' | '90d' | 'custom'>('30d');
+  const [startDate, setStartDate] = useState(thirtyDaysAgo);
+  const [endDate, setEndDate] = useState(today);
+  const [locationId, setLocationId] = useState('');
+  const [category, setCategory] = useState('');
+  const [metrics, setMetrics] = useState<PeriodMetrics | null>(null);
+  const [runs, setRuns] = useState<ReportRunEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showExport, setShowExport] = useState(false);
+  const [toast, setToast] = useState('');
+
+  function applyPreset(p: '7d' | '30d' | '90d' | 'custom') {
+    setPreset(p);
+    const end = new Date().toISOString().slice(0, 10);
+    setEndDate(end);
+    if (p === '7d') {
+      setStartDate(new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10));
+    } else if (p === '30d') {
+      setStartDate(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
+    } else if (p === '90d') {
+      setStartDate(new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10));
+    }
+  }
+
+  function loadData() {
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({
+      start_date: startDate,
+      end_date: endDate,
+      ...(locationId ? { location_id: locationId } : {}),
+      ...(category ? { category } : {}),
+    });
+
+    Promise.all([
+      api<{ metrics: PeriodMetrics }>(`reports/metrics?${params}`),
+      api<{ results: ReportRunEntry[] }>('reports/runs'),
+    ])
+      .then(([m, r]) => {
+        setMetrics(m.metrics);
+        setRuns(r.results);
+      })
+      .catch(e => setError((e as Error).message))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadData();
+  }, [startDate, endDate, locationId, category]);
+
+  const slaRate = metrics ? metrics.service_levels.sla_compliance_rate : 100;
+  const slaColor = slaRate >= 90 ? 'mint' : slaRate >= 75 ? 'sand' : 'rose';
+
+  return (
+    <>
+      <section className="page-heading">
+        <div>
+          <p className="eyebrow">SERVICE ANALYTICS &amp; RECONCILED REPORTS</p>
+          <h1>Campus Performance &amp; Intelligence<span className="greeting-dot">.</span></h1>
+          <p>Reconciled operational metrics, SLA compliance, and auditable ledger exports.</p>
+        </div>
+        <button className="button primary" onClick={() => setShowExport(true)}>
+          <Icon name="download" size={17} />
+          Export report
+        </button>
+      </section>
+
+      {/* Filter and Date Controls */}
+      <div className="reports-toolbar">
+        <div className="tab-group" role="tablist">
+          <button className={`tab-btn${preset === '7d' ? ' active' : ''}`} onClick={() => applyPreset('7d')}>
+            Last 7 days
+          </button>
+          <button className={`tab-btn${preset === '30d' ? ' active' : ''}`} onClick={() => applyPreset('30d')}>
+            Last 30 days
+          </button>
+          <button className={`tab-btn${preset === '90d' ? ' active' : ''}`} onClick={() => applyPreset('90d')}>
+            Last 90 days
+          </button>
+          <button className={`tab-btn${preset === 'custom' ? ' active' : ''}`} onClick={() => setPreset('custom')}>
+            Custom range
+          </button>
+        </div>
+
+        <div className="reports-filters">
+          {preset === 'custom' && (
+            <div className="date-inputs">
+              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
+              <span>to</span>
+              <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+            </div>
+          )}
+          <select value={locationId} onChange={e => setLocationId(e.target.value)}>
+            <option value="">Campus-wide</option>
+            {registry.locations.filter(l => ['building', 'room'].includes(l.kind)).map(l => (
+              <option key={l.id} value={l.id}>{l.full_name}</option>
+            ))}
+          </select>
+          <select value={category} onChange={e => setCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {registry.categories.map(c => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {error && <div className="error" role="alert">{error}</div>}
+      {loading && !metrics && <div className="empty-state"><p>Calculating reconciled metrics…</p></div>}
+
+      {metrics && (
+        <>
+          {/* Deduplication & Reconciled Volume Banner */}
+          <section className="care-card dedup-card" style={{ marginBottom: 22 }}>
+            <span className="eyebrow">RECONCILED INCIDENT DEDUPLICATION</span>
+            <h2>{metrics.volume.deduplication_ratio.toFixed(1)}x deduplication ratio.</h2>
+            <p>
+              <strong>{metrics.volume.total_complaints}</strong> user complaints resolved via{' '}
+              <strong>{metrics.volume.total_incidents}</strong> canonical incidents.{' '}
+              {metrics.volume.reopened_count > 0 ? (
+                <span>({metrics.volume.reopened_count} reopened, {metrics.volume.reopened_rate}% reopen rate)</span>
+              ) : (
+                <span>(0 reopened cases)</span>
+              )}
+            </p>
+            <div className="care-indicators">
+              <div>
+                <span className="indicator active" />
+                {metrics.volume.total_incidents} distinct incidents
+              </div>
+              <div>
+                <span className="indicator pending" />
+                {metrics.volume.total_complaints} reporter submissions
+              </div>
+            </div>
+          </section>
+
+          {/* Key SLA & Performance Metrics Grid */}
+          <div className="stats-grid">
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>SLA Deadline Compliance</span>
+                <span className={`stat-icon ${slaColor}`}><Icon name="clock" /></span>
+              </div>
+              <strong className="stat-number">{metrics.service_levels.sla_compliance_rate.toFixed(1)}%</strong>
+              <p>{metrics.service_levels.sla_compliant_count} of {metrics.service_levels.sla_eligible_count} completed within SLA</p>
+            </article>
+
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>Median Ack Time</span>
+                <span className="stat-icon sage"><Icon name="check" /></span>
+              </div>
+              <strong className="stat-number">
+                {metrics.service_levels.median_acknowledgement_hours !== null
+                  ? `${metrics.service_levels.median_acknowledgement_hours}h`
+                  : 'N/A'}
+              </strong>
+              <p>Turnaround from report to first staff acknowledgement</p>
+            </article>
+
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>Median Resolution Time</span>
+                <span className="stat-icon mint"><Icon name="tools" /></span>
+              </div>
+              <strong className="stat-number">
+                {metrics.service_levels.median_resolution_hours !== null
+                  ? `${metrics.service_levels.median_resolution_hours}h`
+                  : 'N/A'}
+              </strong>
+              <p>Turnaround from report to verified repair completion</p>
+            </article>
+
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>Preventive Maintenance</span>
+                <span className="stat-icon sand"><Icon name="wrench" /></span>
+              </div>
+              <strong className="stat-number">{metrics.maintenance.compliance_rate.toFixed(1)}%</strong>
+              <p>{metrics.maintenance.completed_count} of {metrics.maintenance.due_count} due inspections completed</p>
+            </article>
+          </div>
+
+          {/* Breakdown Panels */}
+          <div className="overview-middle" style={{ marginBottom: 25 }}>
+            <section className="panel workload">
+              <div className="panel-heading">
+                <div>
+                  <h2>Workload by Category</h2>
+                  <p>Volume distribution across trades in selected period</p>
+                </div>
+                <span className="small-tag">{metrics.volume.total_complaints} reports</span>
+              </div>
+              <div className="workload-bars">
+                {metrics.breakdowns.by_category.length === 0 && (
+                  <p className="muted" style={{ padding: '10px 0' }}>No complaints recorded in this period.</p>
+                )}
+                {metrics.breakdowns.by_category.map(b => (
+                  <div className="workload-row" key={b.category}>
+                    <span>{label(b.category)}</span>
+                    <div className="bar-track">
+                      <i
+                        style={{
+                          width: `${metrics.volume.total_complaints ? (b.count / metrics.volume.total_complaints) * 100 : 0}%`,
+                          background: '#72958e',
+                        }}
+                      />
+                    </div>
+                    <strong>{b.count}</strong>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel workload">
+              <div className="panel-heading">
+                <div>
+                  <h2>Work Orders by State</h2>
+                  <p>Status distribution of canonical work orders</p>
+                </div>
+                <span className="small-tag">{metrics.volume.total_incidents} incidents</span>
+              </div>
+              <div className="workload-bars">
+                {metrics.breakdowns.by_state.length === 0 && (
+                  <p className="muted" style={{ padding: '10px 0' }}>No active work orders in this period.</p>
+                )}
+                {metrics.breakdowns.by_state.map(s => (
+                  <div className="workload-row" key={s.state}>
+                    <span>{label(s.state)}</span>
+                    <div className="bar-track">
+                      <i
+                        style={{
+                          width: `${metrics.volume.total_incidents ? (s.count / metrics.volume.total_incidents) * 100 : 0}%`,
+                          background: '#295f54',
+                        }}
+                      />
+                    </div>
+                    <strong>{s.count}</strong>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* Export Ledger & History */}
+          <section className="panel recent-panel" style={{ marginBottom: 25 }}>
+            <div className="panel-heading">
+              <div>
+                <h2>Export Ledger &amp; Downloads</h2>
+                <p>Auditable CSV and JSON downloads generated for this workspace.</p>
+              </div>
+              <button className="text-button" onClick={() => setShowExport(true)}>
+                <Icon name="download" size={16} />
+                New export
+              </button>
+            </div>
+            <div className="table-scroll">
+              <table className="records-table">
+                <thead>
+                  <tr>
+                    <th>Report Type</th>
+                    <th>Format</th>
+                    <th>Status</th>
+                    <th>Rows</th>
+                    <th>Size</th>
+                    <th>Requested By</th>
+                    <th>Generated At</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.length === 0 && (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '24px 0' }} className="muted">
+                        No previous export runs found. Click "New export" to generate one.
+                      </td>
+                    </tr>
+                  )}
+                  {runs.map(run => (
+                    <tr key={run.id}>
+                      <td><strong>{run.report_type_display}</strong></td>
+                      <td><span className="small-tag">{run.export_format.toUpperCase()}</span></td>
+                      <td>
+                        <Badge kind={run.status === 'completed' ? 'closed' : run.status === 'failed' ? 'overdue' : 'in_progress'}>
+                          {run.status}
+                        </Badge>
+                      </td>
+                      <td>{run.row_count}</td>
+                      <td>{run.file_size_bytes > 0 ? `${(run.file_size_bytes / 1024).toFixed(1)} KB` : '—'}</td>
+                      <td>{run.requested_by.name}</td>
+                      <td className="date-cell">{run.completed_at ? date(run.completed_at, true) : '—'}</td>
+                      <td>
+                        {run.has_file ? (
+                          <a
+                            href={`/api/reports/runs/${run.id}/download`}
+                            className="button secondary"
+                            style={{ padding: '4px 10px', fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            download
+                          >
+                            <Icon name="download" size={13} />
+                            Download
+                          </a>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {showExport && (
+        <ExportModal
+          registry={registry}
+          defaultDates={{ start: startDate, end: endDate }}
+          onClose={() => setShowExport(false)}
+          onCreated={run => {
+            setRuns(prev => [run, ...prev]);
+            setToast(`Report #${run.id} (${run.report_type_display}) generated successfully.`);
+          }}
+        />
+      )}
+      {toast && <div className="toast" role="status"><Icon name="check" size={18} />{toast}</div>}
+    </>
+  );
+}
+
 function App() {
   const [user, setUser] = useState<Person | null>(null);
   const [ready, setReady] = useState(false);
@@ -415,14 +866,15 @@ function App() {
   if (!ready) return <div className="loading-screen"><Mark/><p>Opening your workspace…</p>{error && <p className="error">{error}</p>}</div>;
   if (!user) return <Login onLogin={u => { setUser(u); setRegistry(null); setDashboard(null); navigate('overview'); }}/>
   const reporter = user.role === 'reporter';
-  const navigation = [{ id: 'overview', name: 'Overview', icon: 'grid' }, { id: 'complaints', name: reporter ? 'My complaints' : 'Complaints', icon: 'tickets' }, ...(!reporter ? [{ id: 'work', name: 'My work', icon: 'tools' }] : []), ...(!reporter ? [{ id: 'maintenance', name: 'Maintenance', icon: 'wrench' }] : []), { id: 'registry', name: 'Campus registry', icon: 'building' }, { id: 'project', name: 'Prototype progress', icon: 'check' }];
+  const navigation = [{ id: 'overview', name: 'Overview', icon: 'grid' }, { id: 'complaints', name: reporter ? 'My complaints' : 'Complaints', icon: 'tickets' }, ...(!reporter ? [{ id: 'work', name: 'My work', icon: 'tools' }] : []), ...(!reporter ? [{ id: 'maintenance', name: 'Maintenance', icon: 'wrench' }] : []), ...(!reporter ? [{ id: 'reports', name: 'Reports & Analytics', icon: 'chart' }] : []), { id: 'registry', name: 'Campus registry', icon: 'building' }, { id: 'project', name: 'Prototype progress', icon: 'check' }];
   const title = navigation.find(n => n.id === page)?.name || 'Overview';
   return <div className="app-layout"><aside className={`sidebar ${menuOpen ? 'mobile-open' : ''}`}><a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('overview'); }}><Mark/>Campus<span>Ops</span><small>FACILITY SERVICES</small></a><span className="nav-caption">YOUR WORKSPACE</span><nav>{navigation.map(n => <button key={n.id} aria-label={n.name} className={page === n.id ? 'active' : ''} onClick={() => navigate(n.id)}><Icon name={n.icon} size={19}/>{n.name}{n.id === 'complaints' && dashboard && <span className="nav-count">{dashboard.open}</span>}</button>)}</nav><div className="sidebar-note"><span className="leaf-mark"><Icon name="leaf" size={22}/></span><strong>A little care.<br/>A better campus.</strong><p>Every reported issue is a chance to make things better.</p></div><div className="sidebar-bottom"><div className="prototype-tag"><span/>Prototype 01</div><div className="sidebar-profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><small>{label(user.role)}</small></div><button className="icon-button" aria-label="Sign out" onClick={async () => { try { await api('logout', { method: 'POST' }); setUser(null); setSelected(null); } catch (e) { setError((e as Error).message); } }}><Icon name="exit" size={17}/></button></div></div></aside><div className="main-area"><header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-toggle" aria-label="Toggle navigation" onClick={() => setMenuOpen(!menuOpen)}><Icon name="menu"/></button><span>Workspace</span><Icon name="chevron" size={13}/><strong>{title}</strong></div><div className="header-right"><span className="today"><Icon name="clock" size={16}/>{new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long' }).format(new Date())}</span><div className="notif-wrap"><button className="notif-bell icon-button" aria-label="Notifications" onClick={() => { setNotifOpen(o => !o); if (!notifOpen) fetchNotifications(); }}><svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>{unreadCount > 0 && <span className="notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>}</button>{notifOpen && <div className="notif-dropdown"><div className="notif-header"><strong>Notifications</strong>{unreadCount > 0 && <button className="text-button" onClick={markAllRead}>Mark all read</button>}</div><ul className="notif-list">{notifications.length === 0 && <li className="notif-empty"><Icon name="check" size={16}/>You're all caught up.</li>}{notifications.map(n => <li key={n.id} className={`notif-item ${n.read ? '' : 'unread'}`} onClick={async () => { if (!n.read) { await api(`notifications/${n.id}/read`, { method: 'POST' }); setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, read: true } : x)); setUnreadCount(c => Math.max(0, c - 1)); } if (n.complaint_ref) { const found = list.find(e => e.reference === n.complaint_ref); if (found) setSelected(found); } setNotifOpen(false); }}><span className={`notif-dot ${n.read ? '' : 'active'}`}/><div><p>{n.message}</p><time>{date(n.created_at, true)}</time></div></li>)}</ul></div>}</div><span className="avatar">{initials(user.name)}</span></div></header><main><div className="prototype-banner"><span className="banner-dot"/>Demonstration workspace <span className="banner-secondary">· Sample records & provisional service policies</span><button onClick={() => navigate('project')}>View progress <Icon name="arrow" size={14}/></button></div>{error && <div className="error global-error" role="alert">{error}<button className="text-button" onClick={() => { setError(''); setRefresh(r => r + 1); }}>Retry</button></div>}
   {page === 'overview' && dashboard && registry && <><section className="page-heading"><div><p className="eyebrow">CAMPUS SERVICE, AT A GLANCE</p><h1>Good to see you, {user.name.split(' ')[0]}<span className="greeting-dot">.</span></h1><p>{reporter ? 'A simple way to report, follow up, and get things sorted.' : 'A clearer picture of what needs care across your campus.'}</p></div><button className="button primary" onClick={() => setCreate(true)}><Icon name="plus" size={18}/>New complaint</button></section><div className="stats-grid">{[{ label: reporter ? 'Your open complaints' : 'Open complaints', value: dashboard.open, icon: 'tickets', note: 'Waiting for action or in progress', color: 'sage' }, { label: 'Awaiting verification', value: dashboard.awaiting_verification, icon: 'clock', note: 'Repair complete, ready to confirm', color: 'sand' }, { label: 'Closed complaints', value: dashboard.closed, icon: 'check', note: 'Verified or closed under the demo policy', color: 'mint' }, { label: 'Needs attention', value: dashboard.overdue, icon: 'alert', note: 'Response or resolution overdue', color: 'rose' }].map(s => <article className="stat-card" key={s.label}><div className="stat-top"><span>{s.label}</span><span className={`stat-icon ${s.color}`}><Icon name={s.icon}/></span></div><strong className="stat-number">{s.value.toString().padStart(2, '0')}</strong><p>{s.note}</p></article>)}{!reporter && <article className="stat-card" key="upcoming"><div className="stat-top"><span>Upcoming maintenance</span><span className="stat-icon sage"><Icon name="wrench"/></span></div><strong className="stat-number">{(dashboard.upcoming_maintenance ?? 0).toString().padStart(2, '0')}</strong><p>Tasks due in the next 30 days</p></article>}</div><div className="overview-middle"><section className="panel workload"><div className="panel-heading"><div><h2>Where things stand</h2><p>Current service workload</p></div><span className="small-tag">{dashboard.total} reports</span></div><div className="workload-bars">{[{ state: 'submitted', name: 'Needs assignment', color: '#abb8aa' }, { state: 'assigned', name: 'Assigned', color: '#72958e' }, { state: 'acknowledged', name: 'Acknowledged', color: '#96b0a8' }, { state: 'in_progress', name: 'In progress', color: '#295f54' }, { state: 'waiting', name: 'Waiting for parts', color: '#d1af72' }, { state: 'resolved', name: 'Awaiting verification', color: '#bec8a0' }, { state: 'closed', name: 'Closed', color: '#58816c' }].map(b => <div className="workload-row" key={b.state}><span>{b.name}</span><div className="bar-track"><i style={{ width: `${dashboard.total ? (dashboard.by_state[b.state] || 0) / dashboard.total * 100 : 0}%`, background: b.color }}/></div><strong>{dashboard.by_state[b.state] || 0}</strong></div>)}</div></section><section className="care-card"><span className="eyebrow">THE RIGHT WORK. THE RIGHT PEOPLE.</span><h2>Nothing slips<br/>through the cracks.</h2><p>Keep urgent reports, unassigned tasks, and completed repairs in view.</p><div className="care-indicators"><div><span className="indicator critical"/>{dashboard.critical} critical {dashboard.critical === 1 ? 'report' : 'reports'}</div><div><span className="indicator pending"/>{dashboard.unassigned} awaiting assignment</div></div><button className="text-button" onClick={() => navigate('complaints')}>Explore complaints<Icon name="arrow" size={17}/></button><span className="care-leaf"><Icon name="leaf" size={105}/></span></section></div>{!reporter && (dashboard.recurring_assets ?? []).length > 0 && <section className="panel recent-panel"><div className="panel-heading"><div><h2>⚠ Recurring issues</h2><p>Assets with 3+ resolved incidents in the last 90 days</p></div><button className="text-button" onClick={() => navigate('registry')}>View registry<Icon name="arrow" size={16}/></button></div><div className="table-scroll"><table className="records-table"><thead><tr><th>Code</th><th>Equipment</th><th>Incidents (90d)</th><th>Last resolved</th></tr></thead><tbody>{(dashboard.recurring_assets ?? []).map(r => <tr key={r.asset_id}><td className="reference">{r.asset_code}</td><td><strong>{r.asset_name}</strong></td><td><span className="recurrence-badge">{r.incident_count}</span></td><td className="date-cell">{r.last_resolved ? date(r.last_resolved) : '—'}</td></tr>)}</tbody></table></div></section>}<section className="panel recent-panel"><div className="panel-heading"><div><h2>Recent complaints</h2><p>A shared record, from report to resolution.</p></div><button className="text-button" onClick={() => navigate('complaints')}>View all<Icon name="arrow" size={16}/></button></div><RecordsTable items={dashboard.recent} registry={registry} onSelect={setSelected}/></section></>}
   {['complaints', 'work'].includes(page) && registry && <><section className="page-heading"><div><p className="eyebrow">EVERY REPORT, FOLLOWED THROUGH</p><h1>{page === 'work' ? 'Your next steps.' : reporter ? 'Let’s get it sorted.' : 'Care in motion.'}</h1><p>{page === 'work' ? 'Work assigned to you, with a clear record of what comes next.' : 'Track the issue, the responsibility, and the resolution.'}</p></div><button className="button primary" onClick={() => setCreate(true)}><Icon name="plus" size={18}/>New complaint</button></section><section className="panel list-panel"><div className="list-toolbar"><div className="search-field"><Icon name="search" size={18}/><input aria-label="Search complaints" placeholder="Search by issue or tracking number…" value={search} onChange={e => { setSearch(e.target.value); setCurrentPage(1); }}/></div><div className="filters"><select aria-label="Filter priority" value={priority} onChange={e => { setPriority(e.target.value); setCurrentPage(1); }}><option value="">All priorities</option><option value="critical">Critical</option><option value="urgent">Urgent</option><option value="normal">Normal</option></select><select aria-label="Filter status" value={state} onChange={e => { setState(e.target.value); setCurrentPage(1); }}><option value="">All statuses</option>{Object.entries(registry.states).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select><select aria-label="Filter category" value={category} onChange={e => { setCategory(e.target.value); setCurrentPage(1); }}><option value="">All services</option>{registry.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div><div className="results-heading"><span>{total} {total === 1 ? 'complaint' : 'complaints'}{loading ? ' · Updating…' : ''}</span>{(search || state || priority || category) && <button className="text-button" onClick={() => { setSearch(''); setState(''); setPriority(''); setCategory(''); setCurrentPage(1); }}>Clear filters</button>}</div><RecordsTable items={list} registry={registry} onSelect={setSelected}/><div className="pagination"><span>Page {currentPage} of {pages}</span><div><button className="button secondary" disabled={currentPage <= 1} onClick={() => setCurrentPage(p => p - 1)}>Previous</button><button className="button secondary" disabled={currentPage >= pages} onClick={() => setCurrentPage(p => p + 1)}>Next</button></div></div></section></>}
   {page === 'maintenance' && registry && <MaintenancePage user={user} registry={registry}/>}
+  {page === 'reports' && registry && <ReportsPage user={user} registry={registry}/>}
   {page === 'registry' && registry && <><section className="page-heading"><div><p className="eyebrow">THE PLACES AND THINGS WE CARE FOR</p><h1>A campus, connected.</h1><p>The pilot locations and equipment that bring context to each report.</p></div>{user.role === 'administrator' && <a className="button primary" href="/admin/" target="_blank" rel="noreferrer">Configure registry<Icon name="arrow" size={16}/></a>}</section><div className="registry-grid">{registry.locations.filter(l => l.kind === 'building').map(building => <section className="panel building-card" key={building.id}><span className="building-icon"><Icon name="building" size={27}/></span><h2>{building.name}</h2><p className="muted">Pilot service locations</p><ul>{registry.locations.filter(l => l.parent_id === building.id).map(l => <li key={l.id}><span>{l.name}</span><span className="small-tag">{l.kind}</span></li>)}</ul></section>)}</div><section className="panel asset-panel"><div className="panel-heading"><div><h2>Equipment register</h2><p>Click any row to view service history. No sensor readings are required.</p></div><span className="small-tag">{registry.assets.length} registered assets</span></div><div className="table-scroll"><table className="records-table"><thead><tr><th>Reference</th><th>Equipment</th><th>Service</th><th>Location</th><th><span className="sr-only">History</span></th></tr></thead><tbody>{registry.assets.map(a => <tr key={a.id} style={{cursor:'pointer'}} onClick={() => setAssetHistoryId(a.id)}><td className="reference">{a.code}</td><td><strong>{a.name}</strong></td><td>{registry.categories.find(c => c.id === a.category)?.name}</td><td>{shortLocation(registry.locations.find(l => l.id === a.location_id)?.full_name || '')}</td><td><button className="icon-button" aria-label={`View history for ${a.name}`} onClick={e => { e.stopPropagation(); setAssetHistoryId(a.id); }}><Icon name="chevron" size={17}/></button></td></tr>)}</tbody></table></div></section>{assetHistoryId && <AssetHistoryModal assetId={assetHistoryId} onClose={() => setAssetHistoryId(null)} registry={registry}/>}</>}
-  {page === 'project' && <><section className="page-heading"><div><p className="eyebrow">FROM PLAN TO WORKING PROTOTYPE</p><h1>A solid beginning.</h1><p>What works today, and what we're building toward.</p></div><span className="version-label">v0.4 · M4 implemented</span></section><div className="milestones"><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">01</span><div><Badge kind="closed">Implemented</Badge><h2>Application foundation</h2></div></div><p>Real accounts, scoped roles, migrations, a seeded campus registry, and a responsive workspace.</p><ul>{['Django + React application', 'Five roles with server-side permissions', 'Locations, assets, and ownership configuration', 'Protected photos and persistent operational records'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">02</span><div><Badge kind="closed">Implemented</Badge><h2>A complete complaint journey</h2></div></div><p>Report, assign, acknowledge, act, resolve, verify, and reopen. Each action leaves a trace.</p><ul>{['Submission retries do not create duplicates', 'Manual assignment and technician handover', 'Progress notes, repair summary, and reporter verification', 'Revision checks and an auditable activity timeline'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">03</span><div><Badge kind="closed">Implemented</Badge><h2>Triage &amp; reliable escalation</h2></div></div><p>Rule-based priority, outbox-backed notifications, email delivery, and time-boxed escalation sweeps — all running without an external broker.</p><ul>{['Priority decisions with full audit history', 'Notification outbox: in-app and email delivery with retry', 'Overdue sweep and multi-level escalation engine', 'Notification bell with live unread count'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">04</span><div><Badge kind="closed">Implemented</Badge><h2>Equipment history &amp; maintenance</h2></div></div><p>Facility maintenance management: asset service history, preventive schedules, inspection checklists, shared incident linking, and recurrence detection.</p><ul>{['Asset service history with recurrence flag (Sprint A)', 'Maintenance schedules with catch-up/skip-missed policies (Sprint B)', 'Checklist-based inspections with snapshot preservation (Sprint C)', 'Shared incident linking with atomic merge &amp; circular prevention (Sprint D)', 'Asset-level recurrence detection — 90-day window (Sprint E)', 'Dashboard: upcoming maintenance count &amp; recurring assets'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section></div><div className="project-note"><Icon name="file" size={22}/><div><h3>Built around reports, not readings.</h3><p>Automated test suite, BMS integration, and periodic report export are upcoming milestones. All current examples are seeded demonstration data; service policies still need facility-team review.</p></div></div></>}
+  {page === 'project' && <><section className="page-heading"><div><p className="eyebrow">FROM PLAN TO WORKING PROTOTYPE</p><h1>A solid beginning.</h1><p>What works today, and what we're building toward.</p></div><span className="version-label">v0.5 · M5 analytics implemented</span></section><div className="milestones"><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">01</span><div><Badge kind="closed">Implemented</Badge><h2>Application foundation</h2></div></div><p>Real accounts, scoped roles, migrations, a seeded campus registry, and a responsive workspace.</p><ul>{['Django + React application', 'Five roles with server-side permissions', 'Locations, assets, and ownership configuration', 'Protected photos and persistent operational records'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">02</span><div><Badge kind="closed">Implemented</Badge><h2>A complete complaint journey</h2></div></div><p>Report, assign, acknowledge, act, resolve, verify, and reopen. Each action leaves a trace.</p><ul>{['Submission retries do not create duplicates', 'Manual assignment and technician handover', 'Progress notes, repair summary, and reporter verification', 'Revision checks and an auditable activity timeline'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">03</span><div><Badge kind="closed">Implemented</Badge><h2>Triage &amp; reliable escalation</h2></div></div><p>Rule-based priority, outbox-backed notifications, email delivery, and time-boxed escalation sweeps — all running without an external broker.</p><ul>{['Priority decisions with full audit history', 'Notification outbox: in-app and email delivery with retry', 'Overdue sweep and multi-level escalation engine', 'Notification bell with live unread count'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">04</span><div><Badge kind="closed">Implemented</Badge><h2>Equipment history &amp; maintenance</h2></div></div><p>Facility maintenance management: asset service history, preventive schedules, inspection checklists, shared incident linking, and recurrence detection.</p><ul>{['Asset service history with recurrence flag (Sprint A)', 'Maintenance schedules with catch-up/skip-missed policies (Sprint B)', 'Checklist-based inspections with snapshot preservation (Sprint C)', 'Shared incident linking with atomic merge &amp; circular prevention (Sprint D)', 'Asset-level recurrence detection — 90-day window (Sprint E)', 'Dashboard: upcoming maintenance count &amp; recurring assets'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section><section className="panel milestone-card"><div className="milestone-heading"><span className="milestone-number">05</span><div><Badge kind="closed">Implemented</Badge><h2>Management analytics &amp; reports</h2></div></div><p>Reconciled period metrics, deduplication tracking, SLA compliance, and auditable data exports.</p><ul>{['Reconciled incident deduplication & deduplication ratio', 'SLA deadline compliance and response/resolution medians', 'Asynchronous CSV & JSON report generation (ReportRun)', 'Secure ledger download API and role-based access control'].map(s => <li key={s}><Icon name="check" size={17}/>{s}</li>)}</ul></section></div><div className="project-note"><Icon name="file" size={22}/><div><h3>Built around reports, not readings.</h3><p>Comprehensive test suite, incident-aware NLP evaluation, and pilot hardening are next milestones. All current examples are seeded demonstration data; service policies still need facility-team review.</p></div></div></>}
   {!registry && !error && <div className="empty-state"><p>Loading campus records…</p></div>}<footer className="page-footer"><span><Mark/>CampusOps</span><p>Campus care, connected.</p><small>Prototype 01 · No sensor dependency</small></footer></main></div>{create && registry && <ComplaintForm registry={registry} onClose={() => setCreate(false)} onCreated={c => { setCreate(false); setSelected(c); setRefresh(r => r + 1); setToast(`Complaint ${c.reference} registered.`); }}/>} {selected && registry && <Detail entry={selected} user={user} registry={registry} onClose={() => setSelected(null)} onChange={() => { setRefresh(r => r + 1); setToast('Update saved.'); }}/>} {toast && <div className="toast" role="status"><Icon name="check" size={18}/>{toast}</div>}</div>;
 }
 
