@@ -496,6 +496,33 @@ class Sprint5BReportingTests(TestCase):
         self.assertEqual(self.client.get('/api/reports/runs').status_code, 403)
         self.assertEqual(self.client.get('/api/reports/runs/1/download').status_code, 403)
 
+    def test_reports_download_path_traversal_forbidden(self):
+        self.client.force_login(self.coordinator)
+        # Create a ReportRun with a malicious traversal path
+        run = ReportRun.objects.create(
+            report_type='monthly_service',
+            export_format='csv',
+            status='completed',
+            requested_by=self.coordinator,
+            file_path='/etc/passwd',
+        )
+        res = self.client.get(f'/api/reports/runs/{run.id}/download')
+        self.assertEqual(res.status_code, 403)
+        self.assertIn('Access denied', res.json()['error'])
+
+    def test_generate_scheduled_reports_task(self):
+        from automation.tasks import generate_scheduled_reports
+        counts = generate_scheduled_reports()
+        self.assertEqual(counts['errors'], 0)
+        self.assertEqual(counts['reports_generated'], 2)
+        self.assertEqual(len(counts['run_ids']), 2)
+        runs = ReportRun.objects.filter(pk__in=counts['run_ids'])
+        self.assertEqual(runs.count(), 2)
+        for r in runs:
+            self.assertEqual(r.status, 'completed')
+            self.assertGreater(r.file_size_bytes, 0)
+            self.assertTrue(os.path.exists(r.file_path))
+
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
 class M3TriageAndEscalationTests(TestCase):

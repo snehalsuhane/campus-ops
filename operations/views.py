@@ -1,7 +1,9 @@
 import datetime
 import json
 import os
+import re
 from functools import wraps
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
 from django.db.models import Count, OuterRef, Q, Subquery
@@ -596,7 +598,7 @@ def reports_runs(request):
 @api
 @require_http_methods(['GET'])
 def reports_download(request, run_id):
-    """Streams the generated report file to the client with permission checks."""
+    """Streams the generated report file to the client with strict permission and path traversal checks."""
     if role(request.user) == 'reporter':
         raise ApiError('Reporters are not authorized to download report exports.', 403)
 
@@ -609,12 +611,26 @@ def reports_download(request, run_id):
     if role(request.user) not in ['coordinator', 'administrator'] and run.requested_by != request.user:
         raise ApiError('You do not have permission to download this report.', 403)
 
-    if run.status != 'completed' or not run.file_path or not os.path.exists(run.file_path):
+    if run.status != 'completed' or not run.file_path:
         raise ApiError('Report file is not ready or does not exist.', 404)
 
-    filename = os.path.basename(run.file_path)
+    export_dir = os.path.realpath(os.path.join(settings.BASE_DIR, 'data', 'exports'))
+    real_file_path = os.path.realpath(run.file_path)
+
+    # Strict Path Traversal / LFI Prevention: enforce that the target is inside data/exports/
+    if not (real_file_path == export_dir or real_file_path.startswith(export_dir + os.sep)):
+        raise ApiError('Access denied: invalid file path.', 403)
+
+    if not os.path.isfile(real_file_path):
+        raise ApiError('Report file does not exist on disk.', 404)
+
+    raw_filename = os.path.basename(real_file_path)
+    safe_filename = re.sub(r'[^a-zA-Z0-9_.-]', '_', raw_filename)
     content_type = 'text/csv' if run.export_format == 'csv' else 'application/json'
-    response = FileResponse(open(run.file_path, 'rb'), content_type=content_type)
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+
+    response = FileResponse(open(real_file_path, 'rb'), content_type=content_type)
+    response['Content-Disposition'] = f'attachment; filename="{safe_filename}"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-cache, no-store, must-revalidate'
     return response
 

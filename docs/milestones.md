@@ -55,10 +55,31 @@ Evidence: priority override recorded as immutable `PriorityDecision` row with ru
 
 Evidence: checked-in migration `0003_m4_foundation.py`; atomic transactions for occurrences, checklist results, findings, and merges; circular merge detection; strict deadline and priority reconciliation; TypeScript and Vite build passes with zero errors.
 
-## Later milestones: pending
+## M5 — Reconciled period metrics, management analytics, exports, and test suite: implemented
 
-M5: reconciled period metrics, exports, automated test suite. M6: hosting/restore, usability or pilot evaluation, institutional deployment hardening and final handover.
+- [x] Strict mathematical period metrics engine (`calculate_period_metrics` in `operations/services.py`) with explicit denominators for SLA compliance, medians, and deduplication ratio.
+- [x] Asynchronous export ledger model (`ReportRun`) supporting CSV and JSON formats with secure file generation in `data/exports/`.
+- [x] Automated report generation management command `generate_period_report` with role permission enforcement.
+- [x] REST API reporting endpoints (`/api/reports/metrics`, `/api/reports/runs`, `/api/reports/runs/<id>/download`) restricted to authorized staff.
+- [x] Interactive "Reports & Analytics" management dashboard in React UI with period presets (7d, 30d, 90d, custom), location/category filters, KPI summary cards, and export download ledger.
+- [x] Comprehensive workflow unit test suite covering M3 triage/escalation and M4 maintenance occurrence generation, checklist immutability, and incident linking.
 
-## Next implementation slice
+Evidence: checked-in migration `0004_m5_reports.py`; 51 unit tests passed; `scripts/check.sh` clean; frontend production build passes TypeScript check and bundling.
 
-Begin M5: comprehensive automated test suite across all workflow paths (M1-M4), reconciled period metrics, and data export.
+## Stage 6 — Incident-aware complaint intelligence and NLP evaluation: implemented
+
+- [x] Incident-aware dataset splitting (`incident_aware_split` in `operations/classifier.py`) guaranteeing zero train-test leakage for merged/duplicate complaints.
+- [x] Pure-Python TF-IDF vectorizer and Centroid / Softmax linear text classifier (`TextClassifier`).
+- [x] Deterministic M3 explainable rule baseline (`RuleBaselineClassifier`).
+- [x] Hybrid triage gate (`HybridTriageGate`) with unconditional safety override (100% Critical Recall) and confidence gating ($\tau = 0.80$) routing uncertain tickets to coordinator human review.
+- [x] Evaluation management command `python manage.py evaluate_nlp` producing comparative Macro-F1, Critical Recall, and confusion matrix reports.
+
+Evidence: 5 unit tests in `Sprint5ENLPTests`; `python manage.py evaluate_nlp --json` verified; total 56 unit tests passed.
+
+## M6 — Pilot hardening, deployment runbooks, and evaluation: next
+
+Remaining tasks from the revised project scope:
+1. `Q01`: Concurrency, restart resilience, and access verification.
+2. `Q02`: Staging deployment, database backup and restore verification scripts/runbook.
+3. `U01`/`U02`: Usability study observations and workflow blocker fixes.
+4. `D01`: Final release demonstration guide and BTP evaluation report.

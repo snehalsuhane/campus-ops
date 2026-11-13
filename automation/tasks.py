@@ -22,6 +22,10 @@ Celery wiring (add to settings.py when Celery is introduced):
             'task': 'automation.tasks.generate_maintenance_occurrences',
             'schedule': 3600,  # every hour
         },
+        'generate-scheduled-reports': {
+            'task': 'automation.tasks.generate_scheduled_reports',
+            'schedule': 86400,  # daily check
+        },
     }
 """
 import logging
@@ -494,6 +498,63 @@ def generate_maintenance_occurrences() -> dict:
 
         except Exception as exc:
             logger.error('Error processing schedule %s: %s', schedule.pk, exc)
+            counts['errors'] += 1
+
+    return counts
+
+
+# ---------------------------------------------------------------------------
+# M5: Scheduled periodic report generation
+# ---------------------------------------------------------------------------
+
+def generate_scheduled_reports() -> dict:
+    """Generate periodic management reports (e.g. weekly operational or monthly service).
+
+    Can be triggered via Celery Beat, cron, or direct invocation.
+    Uses the first active coordinator or administrator as the system requester.
+    Returns: {'reports_generated': N, 'errors': N, 'run_ids': [...]}
+    """
+    from operations.services import create_report_run, execute_report_run
+
+    User = get_user_model()
+    admin_user = (
+        User.objects.filter(is_active=True, profile__role__in=['coordinator', 'administrator'])
+        .first()
+    )
+    if not admin_user:
+        logger.warning('No active coordinator or administrator found for scheduled reports.')
+        return {'reports_generated': 0, 'errors': 0, 'run_ids': []}
+
+    counts = {'reports_generated': 0, 'errors': 0, 'run_ids': []}
+    today = timezone.now().date()
+
+    # Pre-configured periodic report definitions
+    scheduled_configs = [
+        (
+            'weekly_operational',
+            'csv',
+            {'start_date': (today - timedelta(days=7)).isoformat(), 'end_date': today.isoformat()},
+        ),
+        (
+            'monthly_service',
+            'json',
+            {'start_date': (today - timedelta(days=30)).isoformat(), 'end_date': today.isoformat()},
+        ),
+    ]
+
+    for report_type, fmt, params in scheduled_configs:
+        try:
+            run = create_report_run(
+                admin_user, report_type=report_type, export_format=fmt, parameters=params
+            )
+            run = execute_report_run(run.pk)
+            if run.status == 'completed':
+                counts['reports_generated'] += 1
+                counts['run_ids'].append(run.pk)
+            else:
+                counts['errors'] += 1
+        except Exception as exc:
+            logger.error('Error generating scheduled report %s: %s', report_type, exc)
             counts['errors'] += 1
 
     return counts
