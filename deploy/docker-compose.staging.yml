@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: campusops-staging-db
+    restart: always
+    environment:
+      POSTGRES_DB: campusops_staging
+      POSTGRES_USER: campusops
+      POSTGRES_PASSWORD: campusops_staging_secret
+    volumes:
+      - postgres_staging_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campusops -d campusops_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "5432:5432"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: campusops-staging-web
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DEBUG=0
+      - SECRET_KEY=staging-insecure-secret-key-replace-in-production
+      - ALLOWED_HOSTS=localhost,127.0.0.1,staging.campusops.internal
+      - DATABASE_URL=postgresql://campusops:campusops_staging_secret@db:5432/campusops_staging
+      - TIME_ZONE=Asia/Kolkata
+      - DEFAULT_FROM_EMAIL=CampusOps Staging <noreply@campusops.internal>
+    volumes:
+      - media_staging_data:/app/data/uploads
+      - export_staging_data:/app/data/exports
+      - backup_staging_data:/app/data/backups
+    ports:
+      - "8000:8000"
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py seed &&
+             python manage.py runserver 0.0.0.0:8000 --noreload"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: campusops-staging-worker
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment:
+      - DEBUG=0
+      - SECRET_KEY=staging-insecure-secret-key-replace-in-production
+      - DATABASE_URL=postgresql://campusops:campusops_staging_secret@db:5432/campusops_staging
+      - TIME_ZONE=Asia/Kolkata
+    volumes:
+      - media_staging_data:/app/data/uploads
+      - export_staging_data:/app/data/exports
+      - backup_staging_data:/app/data/backups
+    command: >
+      sh -c "while true; do
+               python manage.py process_outbox || true;
+               python manage.py sweep_overdue || true;
+               python manage.py generate_maintenance || true;
+               sleep 60;
+             done"
+
+volumes:
+  postgres_staging_data:
+  media_staging_data:
+  export_staging_data:
+  backup_staging_data:

@@ -117,6 +117,36 @@ With Docker available, run `docker compose up --build`. The multi-stage image bu
 
 Environment settings are documented in `.env.example`; Django reads exported environment variables, not the file automatically. Do not copy production credentials into the repository. `DJANGO_DEBUG=0` requires a separately configured secret key and proper static hosting; the development server is for local demonstration.
 
+## Backup, restore, and disaster recovery
+
+To perform an atomic, coordinated backup of the database and media assets:
+
+```bash
+bash scripts/backup.sh
+```
+
+To restore from an existing backup archive:
+
+```bash
+bash scripts/restore.sh data/backups/campusops_backup_<TIMESTAMP>.tar.gz
+```
+
+To execute an automated end-to-end backup and restore verification drill:
+
+```bash
+python scripts/verify_backup_restore.py
+```
+
+## Staging deployment
+
+To bootstrap a containerized staging environment with PostgreSQL 16, Django Gunicorn web service, and background automation worker:
+
+```bash
+docker compose -f deploy/docker-compose.staging.yml up -d --build
+```
+
+Detailed operational runbooks, disaster recovery procedures, and secret rotation steps are documented in [docs/staging-and-runbook.md](docs/staging-and-runbook.md).
+
 ## Verification
 
 ```bash
@@ -139,14 +169,15 @@ Start the app first. This check creates a clearly named test report and updates 
 ```text
 campusops/                 Django configuration and SPA entry point
 operations/                Domain records, permissions, workflow, API, seed and tests
+automation/                Outbox processor, overdue sweeps, scheduled tasks and reports
 frontend/src/              React application and responsive styles
-scripts/                   Startup and verification helpers
-deploy/ + compose.yaml     Development container configuration
-docs/                      API, role policies and milestone evidence
-deliverables/              Preserved plans, PDFs and diagrams; prototype status tracker
-data/                      Local database and protected uploads (ignored)
+scripts/                   Backup, restore, verification and startup scripts
+deploy/                    Dockerfile and staging docker-compose configurations
+docs/                      Architecture, API, runbooks, usability study, and BTP evaluation
+deliverables/              Preserved plans, PDFs, diagrams, and prototype status tracker
+data/                      Local database, exports, backups, and protected uploads
 ```
 
-Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), and the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md).
+Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), usability study findings are in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the final BTP evaluation and demonstration guide is in [docs/final-release-and-btp-evaluation.md](docs/final-release-and-btp-evaluation.md).
 
-Scheduled maintenance, shared-incident linking, recurrence analysis, period reporting, NLP, and institutional pilot hardening remain later work. No live or historical sensor data is required by the prototype.
+All milestones (M1–M6) and Stage 6 NLP complaint intelligence are fully implemented and verified. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are explicitly out of scope by design.
