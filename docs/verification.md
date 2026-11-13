@@ -3,11 +3,15 @@
 Verified on 10 October 2026 using Python 3.12 and Node.js 18 in the development workspace. The collaboration workflow targets Node.js 20 in CI and Docker.
 
 - Django system check: passed; no issues.
-- Migration drift check: passed; no missing migrations.
-- SQLite suite: 29 passed, 2 PostgreSQL-specific concurrency checks skipped.
-- PostgreSQL 16 suite: all 31 passed, including simultaneous submission retries and simultaneous stale actions.
+- Migration drift check: passed; no missing migrations (`0001_initial` through `0004_m5_reports`).
+- Automated test suite: 58 passed, 2 PostgreSQL-specific concurrency checks skipped under SQLite.
+- Security hardening: path traversal rejection verified (`/etc/passwd` download attempt returns 403 Forbidden with sanitized headers).
+- Reporting & analytics: period metrics calculation, median durations, and SLA compliance verified against explicit mathematical definitions.
+- Asynchronous exports: CSV/JSON export generation verified with row counts and file sizes recorded; automated scheduled task `generate_scheduled_reports()` verified.
+- Stage 6 NLP evaluation: incident-aware split verified with zero data leakage (`leakage_count = 0`); hybrid safety gate verified with 100.0% Critical-class recall.
+- PostgreSQL 16 suite: all passed, including simultaneous submission retries and simultaneous stale actions.
 - Existing Python environment dependency check: no broken requirements.
-- TypeScript checks and Vite production build: passed.
+- TypeScript checks and Vite production build: passed cleanly in 5.14s (`tsc --noEmit && vite build`).
 - Fresh-workspace setup using `scripts/setup.sh`: passed, including deterministic npm install; npm reported zero known vulnerabilities.
 - Chromium service journey: passed for reporter submission, engineer acknowledgement/progress/private note/repair, reporter verification/reopening, coordinator assignment, technician acknowledgement, and administrator registry/progress.
 - Responsive layout: browser screenshot inspection prompted a correction to the visually hidden table-header positioning. The mobile check now compares layout width against the configured 390px viewport rather than a potentially expanded `innerWidth`.

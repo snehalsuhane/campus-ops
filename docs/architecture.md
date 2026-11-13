@@ -4,31 +4,38 @@ CampusOps is a modular Django application with a React single-page interface. Dj
 
 ```text
 Browser
-  ├─ React interface
-  └─ Django JSON API
+  ├─ React interface (dashboard, complaints, maintenance, reports)
+  └─ Django JSON API & Background Tasks
        ├─ accounts and scoped permissions
        ├─ campus registry and responsibility mapping
-       ├─ complaints and incidents
-       ├─ work-order workflow and audit history
-       └─ dashboard summaries
+       ├─ complaints, canonical incidents, and work orders
+       ├─ priority decisions and audit history
+       ├─ notification outbox and 3-tier escalation engine
+       ├─ asset service history, schedules, and occurrence checklists
+       ├─ reconciled period metrics and asynchronous ReportRun exports
+       ├─ incident-aware NLP classifier and hybrid safety triage gate
+       └─ background tasks (outbox, sweeps, maintenance, reports)
             ├─ PostgreSQL / SQLite
-            └─ protected file storage
+            ├─ protected photo storage
+            └─ data/exports/ (auditable report files)
 ```
 
-The current runtime is one web process. A durable background worker, notification outbox, escalation scheduler, email delivery, maintenance scheduling, and report generation belong to later milestones. The high-level technical diagram is available as `deliverables/architecture.svg`; the authority-facing project view is `deliverables/project-overview.pdf`.
+The runtime operates with Django WSGI/ASGI serving the API and React interface, alongside background tasks callable via Celery Beat, cron, or explicit management commands. The high-level technical diagram is available as `deliverables/architecture.svg`; the authority-facing project view is `deliverables/project-overview.pdf`.
 
 ## Module ownership
 
 | Path | Responsibility |
 |---|---|
 | `campusops/` | Django settings, URL routing, and WSGI entry point. |
-| `operations/models.py` | Persistent domain model and database constraints. |
-| `operations/services.py` | Authorization, priority/routing, complaint creation, transitions, and policy closure. |
-| `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and protected downloads. |
-| `operations/management/commands/` | Idempotent demo seed and explicit no-response closure. |
-| `operations/tests.py` | Workflow, permissions, validation, attachment, and policy behavior. |
+| `operations/models.py` | Persistent domain model (Complaints, WorkOrders, PriorityDecisions, Schedules, ReportRuns). |
+| `operations/services.py` | Authorization, complaint lifecycle, period metrics engine, report execution, and incident linking. |
+| `operations/classifier.py` | Incident-aware dataset splitting, pure-Python TF-IDF vectorizer, and hybrid safety triage gate. |
+| `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and path-traversal-hardened file streaming. |
+| `operations/management/commands/` | Idempotent demo seed, policy closure, maintenance generation, period reports, and NLP evaluation. |
+| `automation/tasks.py` | Outbox processor, overdue escalation sweep, maintenance occurrence generator, and scheduled report tasks. |
+| `operations/tests.py` | Comprehensive test suite (58 tests covering M1–M5 workflows, security checks, and NLP models). |
 | `operations/test_concurrency.py` | PostgreSQL-only simultaneous-request behavior. |
-| `frontend/src/` | Responsive role-based interface and styles. |
+| `frontend/src/` | Responsive role-based interface, maintenance calendar, and management reports dashboard. |
 | `scripts/` | Portable setup, start, verification, PostgreSQL, and browser helpers. |
 
 ## Core record flow

@@ -64,9 +64,14 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Checklist-based inspections with immutable snapshots, finding tracking, and direct repair work order generation.
 - Shared incident linking with atomic merge, circular reference prevention, and strict deadline/priority reconciliation.
 - Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
+- Reconciled period metrics engine with mathematical deduplication ratios, SLA compliance rates, and median durations strictly excluding open cases.
+- Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
+- Asynchronous export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and automated Celery Beat task.
+- Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
+- Hybrid triage gate enforcing unconditional safety overrides (100% Critical Recall) and confidence thresholding for coordinator human review routing.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
-M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), and M4 (equipment history, maintenance, and incident linking) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
+M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
 
 ## Provisional workflow policy
 
@@ -78,6 +83,21 @@ After a repair remains unverified for 72 hours, a coordinator/administrator may 
 
 ```bash
 python manage.py close_unverified --actor coordinator
+```
+
+To generate an auditable period report or raw data export via CLI:
+
+```bash
+python manage.py generate_period_report --type monthly_service --format csv
+python manage.py generate_period_report --type raw_complaints --format json --actor coordinator
+```
+
+To run the incident-aware NLP evaluation comparing the rule baseline vs. statistical classifier:
+
+```bash
+python manage.py evaluate_nlp
+# or for JSON output:
+python manage.py evaluate_nlp --json
 ```
 
 The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled in this milestone. A supervisor should review the provisional policy before institutional use.

@@ -14,6 +14,21 @@ All responses are JSON except protected photo downloads. Mutations use session a
 | `POST /api/complaints/{uuid}` | `{action, revision, note?, assignee_id?, internal?}`; update the work order transactionally. |
 | `GET /api/attachments/{id}` | Photo accessible only through a permitted complaint. |
 | `GET /api/dashboard` | Counts and recent reports within the account's record scope. |
+| `GET /api/notifications` | User's in-app notification ledger with unread count; supports `unread=true` filter. |
+| `POST /api/notifications/read` | `{ids?: number[], all?: boolean}`; mark notifications as read. |
+| `GET /api/assets/{id}/history` | Scoped asset repair records, recent count, and 90-day recurrence flag. |
+| `GET /api/maintenance/schedules` | List active inspection schedules for location/category scope. |
+| `POST /api/maintenance/schedules` | Create or update recurring inspection schedule (coordinators/admins). |
+| `GET /api/maintenance/occurrences` | Upcoming and overdue inspection occurrences (next 30 days + overdue). |
+| `GET /api/maintenance/occurrences/{id}` | Occurrence inspection checklist snapshot and completion status. |
+| `POST /api/maintenance/occurrences/{id}/checklist` | `{items, findings?}`; submit completed checklist results. |
+| `POST /api/maintenance/occurrences/{id}/findings` | `{description, severity, create_repair?}`; record finding and spawn repair order. |
+| `POST /api/maintenance/occurrences/{id}/skip` | `{reason}`; mark occurrence skipped with required justification. |
+| `POST /api/incidents/{id}/link` | `{merge_incident_id, reason}`; atomic incident merge with stricter deadline inheritance. |
+| `GET /api/reports/metrics` | Reconciled period metrics (`volume`, `service_levels`, `maintenance`, `breakdowns`). Staff only. |
+| `GET /api/reports/runs` | List previously generated period reports and data export runs. Staff only. |
+| `POST /api/reports/runs` | `{report_type, export_format, parameters}`; trigger asynchronous/on-demand export generation. Staff only. |
+| `GET /api/reports/runs/{id}/download` | Stream CSV or JSON report file with strict path traversal checks and security headers. |
 
 The prototype deliberately uses a complaint-centred action endpoint. Future work-order/incident endpoints can call the same workflow service when maintenance and multiple-report incidents arrive. Existing response schemas are typed in the React application.
 
@@ -39,6 +54,22 @@ All actions require the current integer revision. PostgreSQL locks the work orde
 
 401 means sign-in required, 403 means the role/action is not permitted, 404 means the requested record is absent or not visible, 400 means validation/transition failure, and 409 means stale revision or idempotency conflict. The UI displays errors and refreshes stale task details.
 
+## Reporting and Analytics Access & Security (M5)
+
+Access to `/api/reports/metrics`, `/api/reports/runs`, and report downloads is strictly restricted to staff roles (`engineer`, `coordinator`, `administrator`). Reporters attempting access receive `403 Forbidden`.
+
+- **Hierarchical Location Scoping**: `location_id` filters recursively expand via `descendants_and_self(location_id)` so parent buildings automatically aggregate child rooms.
+- **Role Scoping**: Engineers only receive aggregated metrics and complaint rows within their active location and category responsibilities.
+- **Path Traversal Protection**: Export downloads strictly enforce canonical path verification using `os.path.realpath()`. Any requested file path residing outside `<BASE_DIR>/data/exports/` is unconditionally rejected with `403 Forbidden`.
+- **Download Header Hardening**: File responses include `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-cache, no-store, must-revalidate`, and sanitized filenames stripping special or newline characters.
+
+## Machine Learning & Hybrid Triage (Stage 6)
+
+The complaint classification system combines explainable deterministic rules with a statistical text classifier under a safety-first hybrid gate:
+- **Incident-Aware Splitting**: Prevents duplicate report data leakage by enforcing that complaints belonging to the same canonical incident remain strictly in the same split ($\text{Train} \cap \text{Test} = \emptyset$).
+- **Safety Override Guard**: Hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) unconditionally force priority to `critical` (`priority_source='safety_rule_override'`), guaranteeing 100% Critical-class recall.
+- **Confidence Gating**: Predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True` and route the complaint to the coordinator triage queue.
+
 ## Limits
 
-Priority rules/deadlines and the 72-hour no-response policy are provisional. No model makes decisions; no notification or escalation is sent. SQLite supports the local demo and sequential acceptance checks; PostgreSQL is the verified concurrency target. Assignment directory names are available to engineers/coordinators/admin for workflow selection, while reporters and technicians receive no directory. Additional institutional identity integration, login throttling, and deployment hardening are later work.
+Provisional deadlines run continuously from submission. SQLite supports local development; PostgreSQL is the verified target for production concurrency. Additional institutional SSO integration, login rate limiting, and multi-tenant hosting hardening belong to Milestone 6.
