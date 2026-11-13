@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tempfile
 from datetime import timedelta
 from PIL import Image
@@ -398,4 +399,92 @@ class Sprint5AMetricsTests(TestCase):
         self.assertEqual(eng_metrics['volume']['total_complaints'], 1)
         # Coordinator sees whole campus (2 complaints)
         self.assertEqual(coord_metrics['volume']['total_complaints'], 2)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class Sprint5BReportingTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.coordinator = User.objects.create_user('coord_b', password='password', first_name='Coordinator')
+        Profile.objects.create(user=cls.coordinator, role='coordinator')
+        cls.engineer = User.objects.create_user('eng_b', password='password', first_name='Engineer')
+        Profile.objects.create(user=cls.engineer, role='engineer')
+        cls.reporter = User.objects.create_user('rep_b', password='password', first_name='Reporter')
+        Profile.objects.create(user=cls.reporter, role='reporter')
+
+        cls.campus = Location.objects.create(name='Campus B', kind='campus')
+        cls.building = Location.objects.create(name='Building B', kind='building', parent=cls.campus)
+        cls.room = Location.objects.create(name='Room B101', kind='room', parent=cls.building)
+
+        StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
+        StaffScope.objects.create(user=cls.engineer, location=cls.building)
+        ResponsibilityMapping.objects.create(location=cls.building, category='lighting', owner=cls.engineer)
+
+    def setUp(self):
+        self.client = Client()
+
+    def test_management_command_generate_period_report(self):
+        out = io.StringIO()
+        call_command('generate_period_report', type='monthly_service', format='csv', actor='coord_b', stdout=out)
+        self.assertIn('generated successfully', out.getvalue())
+        run = ReportRun.objects.filter(requested_by=self.coordinator, report_type='monthly_service').first()
+        self.assertIsNotNone(run)
+        self.assertEqual(run.status, 'completed')
+        self.assertTrue(os.path.exists(run.file_path))
+
+    def test_reports_metrics_api(self):
+        self.client.force_login(self.coordinator)
+        response = self.client.get('/api/reports/metrics')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn('metrics', data)
+        self.assertIn('volume', data['metrics'])
+        self.assertIn('service_levels', data['metrics'])
+        self.assertIn('maintenance', data['metrics'])
+        self.assertIn('breakdowns', data['metrics'])
+
+    def test_reports_metrics_api_reporter_forbidden(self):
+        self.client.force_login(self.reporter)
+        response = self.client.get('/api/reports/metrics')
+        self.assertEqual(response.status_code, 403)
+
+    def test_reports_runs_api_lifecycle(self):
+        from .services import submit_complaint
+        submit_complaint(self.reporter, {
+            'title': 'Corridor lamp broken', 'description': 'The fitting dropped down',
+            'category': 'lighting', 'location_id': self.room.pk
+        }, key='rep-b-c1')
+
+        self.client.force_login(self.coordinator)
+
+        # Trigger raw_complaints CSV export
+        payload = json.dumps({'report_type': 'raw_complaints', 'export_format': 'csv'})
+        post_res = self.client.post('/api/reports/runs', payload, content_type='application/json')
+        self.assertEqual(post_res.status_code, 201)
+        run_data = post_res.json()['report_run']
+        self.assertEqual(run_data['status'], 'completed')
+        self.assertEqual(run_data['row_count'], 1)
+        run_id = run_data['id']
+
+        # List runs
+        list_res = self.client.get('/api/reports/runs')
+        self.assertEqual(list_res.status_code, 200)
+        self.assertTrue(any(r['id'] == run_id for r in list_res.json()['results']))
+
+        # Download CSV
+        dl_res = self.client.get(f'/api/reports/runs/{run_id}/download')
+        self.assertEqual(dl_res.status_code, 200)
+        self.assertEqual(dl_res['Content-Type'], 'text/csv')
+        content = b''.join(dl_res.streaming_content).decode('utf-8')
+        self.assertIn('Reference,Title,Category', content)
+        self.assertIn('Corridor lamp broken', content)
+
+    def test_reports_runs_api_reporter_forbidden(self):
+        self.client.force_login(self.reporter)
+        payload = json.dumps({'report_type': 'monthly_service', 'export_format': 'csv'})
+        self.assertEqual(self.client.post('/api/reports/runs', payload, content_type='application/json').status_code, 403)
+        self.assertEqual(self.client.get('/api/reports/runs').status_code, 403)
+        self.assertEqual(self.client.get('/api/reports/runs/1/download').status_code, 403)
+
 
