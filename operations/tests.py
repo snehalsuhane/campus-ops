@@ -8,8 +8,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
-from .models import ActionLog, Asset, Attachment, Complaint, Location, Profile, ResponsibilityMapping, StaffScope, WorkOrder
-from .services import close_unverified
+from .models import ActionLog, Asset, Attachment, Complaint, Incident, Location, Profile, ReportRun, ResponsibilityMapping, StaffScope, WorkOrder
+from .services import calculate_period_metrics, close_unverified, descendants_and_self
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -263,3 +263,139 @@ class WorkflowTests(TestCase):
         call_command('seed_demo', stdout=io.StringIO())
         self.assertEqual(Complaint.objects.count(), before_count)
         self.assertEqual(WorkOrder.objects.get(incident=c.incident).state, 'acknowledged')
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class Sprint5AMetricsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.coordinator = User.objects.create_user('coord5', password='password', first_name='Coordinator')
+        Profile.objects.create(user=cls.coordinator, role='coordinator')
+        cls.engineer = User.objects.create_user('eng5', password='password', first_name='Engineer')
+        Profile.objects.create(user=cls.engineer, role='engineer')
+        cls.reporter = User.objects.create_user('rep5', password='password', first_name='Reporter')
+        Profile.objects.create(user=cls.reporter, role='reporter')
+
+        cls.campus = Location.objects.create(name='Main Campus', kind='campus')
+        cls.building_a = Location.objects.create(name='Block A', kind='building', parent=cls.campus)
+        cls.room_a = Location.objects.create(name='Room A1', kind='room', parent=cls.building_a)
+        cls.building_b = Location.objects.create(name='Block B', kind='building', parent=cls.campus)
+        cls.room_b = Location.objects.create(name='Room B1', kind='room', parent=cls.building_b)
+
+        StaffScope.objects.create(user=cls.coordinator, location=cls.campus)
+        StaffScope.objects.create(user=cls.engineer, location=cls.building_a)
+        ResponsibilityMapping.objects.create(location=cls.building_a, category='lighting', owner=cls.engineer)
+
+    def test_report_run_model(self):
+        run = ReportRun.objects.create(
+            report_type='monthly_service',
+            export_format='csv',
+            parameters={'category': 'lighting'},
+            requested_by=self.coordinator,
+        )
+        self.assertEqual(run.status, 'pending')
+        self.assertEqual(str(run), 'Monthly SLA & Service Trends [CSV] - pending')
+
+    def test_descendants_and_self(self):
+        desc = descendants_and_self(self.campus.pk)
+        self.assertIn(self.campus.pk, desc)
+        self.assertIn(self.building_a.pk, desc)
+        self.assertIn(self.room_a.pk, desc)
+        self.assertIn(self.building_b.pk, desc)
+        self.assertIn(self.room_b.pk, desc)
+
+        room_desc = descendants_and_self(self.room_a.pk)
+        self.assertEqual(room_desc, {self.room_a.pk})
+        self.assertEqual(descendants_and_self(None), set())
+
+    def test_metrics_deduplication_ratio_with_merged_incidents(self):
+        from .services import submit_complaint, link_incidents
+        c1, _ = submit_complaint(self.reporter, {
+            'title': 'Light flicker 1', 'description': 'Flickering in corridor ceiling',
+            'category': 'lighting', 'location_id': self.room_a.pk
+        }, key='m5-c1')
+        c2, _ = submit_complaint(self.reporter, {
+            'title': 'Light flicker 2', 'description': 'Still flickering in corridor ceiling',
+            'category': 'lighting', 'location_id': self.room_a.pk
+        }, key='m5-c2')
+
+        # Prior to merge: 2 complaints, 2 incidents
+        metrics_before = calculate_period_metrics(self.coordinator)
+        self.assertEqual(metrics_before['volume']['total_complaints'], 2)
+        self.assertEqual(metrics_before['volume']['total_incidents'], 2)
+        self.assertEqual(metrics_before['volume']['deduplication_ratio'], 1.0)
+
+        # Merge incident 2 into incident 1
+        link_incidents(self.coordinator, c1.incident_id, c2.incident_id, 'Duplicate reporting of same fitting')
+
+        # After merge: 2 complaints, 1 canonical incident, ratio 2.0
+        metrics_after = calculate_period_metrics(self.coordinator)
+        self.assertEqual(metrics_after['volume']['total_complaints'], 2)
+        self.assertEqual(metrics_after['volume']['total_incidents'], 1)
+        self.assertEqual(metrics_after['volume']['deduplication_ratio'], 2.0)
+
+    def test_metrics_medians_and_sla_compliance(self):
+        from .services import submit_complaint
+        c1, _ = submit_complaint(self.reporter, {
+            'title': 'Fan issue', 'description': 'Fan stopped working completely',
+            'category': 'lighting', 'location_id': self.room_a.pk
+        }, key='m5-fan')
+        wo1 = c1.incident.work_order
+        now = timezone.now()
+        start_time = now - timedelta(hours=10)
+        Incident.objects.filter(pk=c1.incident_id).update(created_at=start_time)
+        Complaint.objects.filter(pk=c1.pk).update(created_at=start_time)
+        wo1.acknowledged_at = now - timedelta(hours=8)
+        wo1.resolved_at = now - timedelta(hours=2)
+        wo1.resolution_due = now - timedelta(hours=1)
+        wo1.state = 'resolved'
+        wo1.save()
+
+        metrics = calculate_period_metrics(self.coordinator)
+        self.assertEqual(metrics['service_levels']['median_acknowledgement_hours'], 2.0)
+        self.assertEqual(metrics['service_levels']['median_resolution_hours'], 8.0)
+        self.assertEqual(metrics['service_levels']['sla_compliance_rate'], 100.0)
+
+    def test_metrics_sla_with_overdue_open_cases(self):
+        from .services import submit_complaint
+        c1, _ = submit_complaint(self.reporter, {
+            'title': 'Urgent repair', 'description': 'Water leaking from upper pipe',
+            'category': 'lighting', 'location_id': self.room_a.pk
+        }, key='m5-overdue')
+        wo1 = c1.incident.work_order
+        now = timezone.now()
+        start_time = now - timedelta(hours=20)
+        Incident.objects.filter(pk=c1.incident_id).update(created_at=start_time)
+        Complaint.objects.filter(pk=c1.pk).update(created_at=start_time)
+        wo1.resolution_due = now - timedelta(hours=2)
+        wo1.state = 'in_progress'
+        wo1.save()
+
+        metrics = calculate_period_metrics(self.coordinator)
+        # 1 eligible ticket that breached deadline, 0 compliant
+        self.assertEqual(metrics['service_levels']['sla_eligible_count'], 1)
+        self.assertEqual(metrics['service_levels']['sla_compliant_count'], 0)
+        self.assertEqual(metrics['service_levels']['sla_compliance_rate'], 0.0)
+
+    def test_scope_isolation_in_metrics(self):
+        from .services import submit_complaint
+        # Complaint in Block A (engineer has scope)
+        submit_complaint(self.reporter, {
+            'title': 'Block A light', 'description': 'Lighting issue in room A1',
+            'category': 'lighting', 'location_id': self.room_a.pk
+        }, key='m5-scope-a')
+        # Complaint in Block B (engineer has NO scope)
+        submit_complaint(self.reporter, {
+            'title': 'Block B light', 'description': 'Lighting issue in room B1',
+            'category': 'lighting', 'location_id': self.room_b.pk
+        }, key='m5-scope-b')
+
+        eng_metrics = calculate_period_metrics(self.engineer)
+        coord_metrics = calculate_period_metrics(self.coordinator)
+
+        # Engineer only sees Block A (1 complaint)
+        self.assertEqual(eng_metrics['volume']['total_complaints'], 1)
+        # Coordinator sees whole campus (2 complaints)
+        self.assertEqual(coord_metrics['volume']['total_complaints'], 2)
+
