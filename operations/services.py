@@ -1120,13 +1120,13 @@ def calculate_period_metrics(user, start_date=None, end_date=None, location_id=N
     Computes role-scoped, reconciled operational metrics for a given date window.
     Strictly enforces location and category permissions via visible_complaints(user).
     """
-    now = timezone.now()
+    today = timezone.localdate()
 
     def _parse_d(val, default):
         if not val:
             return default
         if isinstance(val, datetime):
-            return val.date()
+            return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
         if isinstance(val, date):
             return val
         if isinstance(val, str):
@@ -1136,7 +1136,7 @@ def calculate_period_metrics(user, start_date=None, end_date=None, location_id=N
                 return default
         return default
 
-    end_d = _parse_d(end_date, now.date())
+    end_d = _parse_d(end_date, today)
     start_d = _parse_d(start_date, end_d - timedelta(days=30))
     if start_d > end_d:
         start_d, end_d = end_d, start_d
@@ -1359,13 +1359,14 @@ def execute_report_run(report_run_id):
             start_date = params.get('start_date')
             end_date = params.get('end_date')
             if start_date or end_date:
-                now = timezone.now()
+                today = timezone.localdate()
                 def _parse_d(val, default):
                     if not val: return default
-                    if isinstance(val, (datetime, date)): return val
+                    if isinstance(val, datetime): return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+                    if isinstance(val, date): return val
                     try: return date.fromisoformat(str(val)[:10])
                     except: return default
-                end_d = _parse_d(end_date, now.date())
+                end_d = _parse_d(end_date, today)
                 start_d = _parse_d(start_date, end_d - timedelta(days=30))
                 start_dt = timezone.make_aware(datetime.combine(start_d, time.min))
                 end_dt = timezone.make_aware(datetime.combine(end_d, time.max))
@@ -1437,13 +1438,14 @@ def execute_report_run(report_run_id):
             start_date = params.get('start_date')
             end_date = params.get('end_date')
             if start_date or end_date:
-                now = timezone.now()
+                today = timezone.localdate()
                 def _parse_d(val, default):
                     if not val: return default
-                    if isinstance(val, (datetime, date)): return val
+                    if isinstance(val, datetime): return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+                    if isinstance(val, date): return val
                     try: return date.fromisoformat(str(val)[:10])
                     except: return default
-                end_d = _parse_d(end_date, now.date())
+                end_d = _parse_d(end_date, today)
                 start_d = _parse_d(start_date, end_d - timedelta(days=30))
                 qs = qs.filter(due_date__range=(start_d, end_d))
 

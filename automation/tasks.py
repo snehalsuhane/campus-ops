@@ -526,7 +526,7 @@ def generate_scheduled_reports() -> dict:
         return {'reports_generated': 0, 'errors': 0, 'run_ids': []}
 
     counts = {'reports_generated': 0, 'errors': 0, 'run_ids': []}
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # Pre-configured periodic report definitions
     scheduled_configs = [
