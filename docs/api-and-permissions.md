@@ -70,6 +70,15 @@ The complaint classification system combines explainable deterministic rules wit
 - **Safety Override Guard**: Hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) unconditionally force priority to `critical` (`priority_source='safety_rule_override'`), guaranteeing 100% Critical-class recall.
 - **Confidence Gating**: Predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True` and route the complaint to the coordinator triage queue.
 
-## Limits
+## Concurrency & Hardening Guarantees (M6)
 
-Provisional deadlines run continuously from submission. SQLite supports local development; PostgreSQL is the verified target for production concurrency. Additional institutional SSO integration, login rate limiting, and multi-tenant hosting hardening belong to Milestone 6.
+- **Optimistic Concurrency Control**: All state changes require an integer `revision` token. Simultaneous or stale updates are rejected with `409 Conflict`.
+- **Intake Deduplication**: Submission endpoints require an `Idempotency-Key` header, caching request payloads so network retries return identical records without duplicate work orders.
+- **Outbox Resilience**: Notification attempts execute in separate transactions with exponential retry backoff, transitioning to `dead_letter` status after 5 attempts (10 for critical alerts) without blocking core workflows.
+- **Disaster Recovery**: Coordinated backup and restore scripts (`scripts/backup.sh`, `scripts/restore.sh`) bundle database dumps with photo uploads and report exports under SHA256 checksum manifests.
+
+## Limits & Production Boundaries
+
+Provisional deadlines run continuously from submission: Critical acknowledgement 15m / resolution 4h; Urgent 2h / 24h; Normal 8h / 72h. SQLite supports zero-service local development; PostgreSQL 16 is the verified engine for staging and production concurrency (`deploy/docker-compose.staging.yml`). 
+
+Future institutional extensions beyond the prototype scope include campus Single Sign-On (SAML / OAuth2), WebPush PWA notifications, and multi-campus organizational federation. Real-time IoT sensor telemetry, BMS ingestion, and continuous energy monitoring remain explicitly out-of-scope by design.
