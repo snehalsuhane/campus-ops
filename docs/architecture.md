@@ -33,10 +33,11 @@ The runtime operates with Django WSGI/ASGI serving the API and React interface, 
 | `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and path-traversal-hardened file streaming. |
 | `operations/management/commands/` | Idempotent demo seed, policy closure, maintenance generation, period reports, and NLP evaluation. |
 | `automation/tasks.py` | Outbox processor, overdue escalation sweep, maintenance occurrence generator, and scheduled report tasks. |
-| `operations/tests.py` | Comprehensive test suite (58 tests covering M1–M5 workflows, security checks, and NLP models). |
+| `operations/tests.py` | Comprehensive test suite (64 tests covering M1–M6 workflows, concurrency, restart resilience, security checks, and NLP models). |
 | `operations/test_concurrency.py` | PostgreSQL-only simultaneous-request behavior. |
 | `frontend/src/` | Responsive role-based interface, maintenance calendar, and management reports dashboard. |
-| `scripts/` | Portable setup, start, verification, PostgreSQL, and browser helpers. |
+| `scripts/` | Portable setup, start, check, coordinated backup/restore, verification drill, PostgreSQL, and browser helpers. |
+| `deploy/` | Multi-stage Dockerfile and containerized staging deployment (`docker-compose.staging.yml`). |
 
 ## Core record flow
 
@@ -44,10 +45,10 @@ Creating a complaint opens an incident and one work order in a single transactio
 
 Every workflow mutation checks role, location/category scope, current state, and revision. The transition and its `ActionLog` commit together. Reporter-safe timelines exclude internal notes. Photographs are decoded, constrained, re-encoded, and served only after complaint-level authorization.
 
-The API and state-transition details are in `docs/api-and-permissions.md`. Implemented and pending milestones are in `docs/milestones.md`.
+The API and state-transition details are in `docs/api-and-permissions.md`. Implemented milestones are in `docs/milestones.md`. Detailed specifications for M5 reporting and Stage 6 NLP are in `docs/m5-reporting-and-intelligence.md`. Staging runbooks and disaster recovery procedures are in `docs/staging-and-runbook.md`. Usability study findings are in `docs/pilot-and-usability-study.md`. The final demonstration guide and capstone evaluation report are in `docs/final-release-and-btp-evaluation.md`.
 
 ## Data and deployment boundaries
 
-The repository contains demonstration seed definitions, never the generated local database. `data/`, uploads, screenshots, compiled assets, and dependencies are reproducible and ignored.
+The repository contains demonstration seed definitions, never the generated local database. `data/`, uploads, exports, backups, screenshots, compiled assets, and dependencies are reproducible and ignored.
 
-The Docker image uses a Node build stage and a Python runtime stage. `compose.yaml` adds PostgreSQL and publishes the development app on port 8001 for trusted-LAN demonstrations. This configuration uses development credentials and Django's development server; it is not a production deployment specification.
+The multi-stage Docker image uses a Node build stage and a Python runtime stage. Local development can run with SQLite zero-configuration (`./scripts/start.sh`) or development Docker Compose on port 8001 (`compose.yaml`). Staging deployment runs an isolated PostgreSQL 16 Alpine container, Django web application, and background automation worker with health checks (`deploy/docker-compose.staging.yml`). Operational runbooks, database migration guidelines, and disaster recovery procedures are documented in `docs/staging-and-runbook.md`.
