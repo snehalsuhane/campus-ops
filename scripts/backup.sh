@@ -23,15 +23,20 @@ if [[ -n "${DATABASE_URL:-}" && "${DATABASE_URL}" =~ ^postgres ]]; then
   echo "    Backing up PostgreSQL database..."
   DB_ENGINE="postgresql"
   pg_dump "${DATABASE_URL}" --format=custom --file="${TEMP_STAGING}/db.dump"
+elif [[ -n "${CAMPUSOPS_DB_HOST:-}" ]]; then
+  echo "    Backing up PostgreSQL database..."
+  DB_ENGINE="postgresql"
+  PGPASSWORD="${CAMPUSOPS_DB_PASSWORD:?}" pg_dump --host="${CAMPUSOPS_DB_HOST}" \
+    --username="${CAMPUSOPS_DB_USER:-campusops}" --dbname="${CAMPUSOPS_DB_NAME:-campusops}" \
+    --format=custom --file="${TEMP_STAGING}/db.dump"
 elif [[ -f "$SQLITE_FILE" ]]; then
   echo "    Backing up SQLite database (${SQLITE_FILE})..."
   DB_ENGINE="sqlite3"
-  # Use sqlite3 .backup if available for WAL safety, else standard copy
-  if command -v sqlite3 >/dev/null 2>&1; then
-    sqlite3 "$SQLITE_FILE" ".backup '${TEMP_STAGING}/db.sqlite3'"
-  else
-    cp "$SQLITE_FILE" "${TEMP_STAGING}/db.sqlite3"
-  fi
+  python - "$SQLITE_FILE" "${TEMP_STAGING}/db.sqlite3" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as source, sqlite3.connect(sys.argv[2]) as target:
+    source.backup(target)
+PY
 else
   echo "    Warning: No database file found to backup."
   DB_ENGINE="none"
@@ -57,6 +62,10 @@ cat <<EOF > "${TEMP_STAGING}/manifest.json"
   "created_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 }
 EOF
+(
+  cd "$TEMP_STAGING"
+  find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
+)
 
 # 4. Create Compressed Tarball
 ARCHIVE_PATH="${BACKUP_DIR}/campusops_backup_${TIMESTAMP}.tar.gz"

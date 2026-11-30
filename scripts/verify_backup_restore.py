@@ -37,7 +37,9 @@ def main():
         print('Error: No active reporter found in database. Run seed_demo first.', file=sys.stderr)
         sys.exit(1)
 
-    location = Location.objects.filter(kind='room').first() or Location.objects.first()
+    location = Location.objects.filter(kind='building', is_active=True).first()
+    if not location:
+        raise SystemExit('No active building is available for the backup drill.')
     test_token = uuid.uuid4().hex[:8]
     test_title = f'Backup verification test complaint {test_token}'
 
@@ -50,6 +52,7 @@ def main():
             'description': 'Temporary test issue to verify backup and restore fidelity.',
             'category': 'electrical',
             'location_id': location.pk,
+            'location_detail': 'Disposable backup drill location',
         },
         key=f'backup-test-{test_token}',
     )
