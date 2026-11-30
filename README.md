@@ -1,10 +1,10 @@
 # CampusOps · Prototype 01
 
-A working local prototype of the campus complaint and maintenance project. It implements the application foundation and a complete complaint service journey. All initial accounts, locations, equipment, and complaints are demonstration data.
+A working local prototype of the campus complaint and maintenance project. It implements the application foundation and a complete complaint service journey. Seeded accounts are demonstration data; the location catalog uses the campus buildings supplied for this project.
 
 ## Start the prototype
 
-Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demonstration data.
+Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demo accounts and the campus location catalog.
 
 ```bash
 cd path/to/campusops
@@ -32,20 +32,20 @@ All newly seeded accounts use the password **`CampusOps@123`**. The login page f
 |---|---|---|
 | `student` | Reporter | Submit and track complaints; confirm or reopen a repair. |
 | `resident` | Second reporter | See that another reporter's complaints are inaccessible. |
-| `engineer` | Engineer | Handle Hostel A / Academic Block work and assign a technician. |
+| `engineer` | Engineer | Handle assigned campus work and assign a technician. |
 | `technician` | Technician | See and act only on work assigned to this account. |
 | `coordinator` | Coordinator | Review the campus queue and assign unowned work. |
 | `admin` | Administrator | Use the campus registry and `/admin/` configuration. |
 
 ## First demonstration
 
-1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Hostel A / Room 214**. Equipment selection is optional; a JPEG/PNG photo is optional.
-2. Record the tracking number, then sign out and sign in as `engineer`.
-3. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
+1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Type the exact room or landmark, or select a known internal location if listed. Equipment selection and a JPEG/PNG photo are optional.
+2. Record the tracking number, then sign out and sign in as `coordinator`. Open the unassigned report and assign it to `engineer`.
+3. Sign in as `engineer`. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
 4. Sign in as `student` again. Open the report and **Confirm resolution**, or choose **Issue still exists** and give a reopening reason.
 5. Review the activity timeline. Staff-only notes are hidden from reporters.
 
-To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. An issue in the **Other** category has no seeded owner and remains visible for coordinator assignment.
+To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. No service-category owner is seeded; new reports remain visible for coordinator assignment until a real category-to-team roster is configured. Old demo locations are hidden from new intake but remain attached to historical complaints.
 
 ## What is implemented
 
@@ -66,9 +66,9 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
 - Reconciled period metrics engine with mathematical deduplication ratios, SLA compliance rates, and median durations strictly excluding open cases.
 - Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
-- Asynchronous export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and automated Celery Beat task.
+- Export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and a staging worker scheduler.
 - Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
-- Hybrid triage gate enforcing unconditional safety overrides (100% Critical Recall) and confidence thresholding for coordinator human review routing.
+- Evaluated hybrid triage gate with deterministic safety keyword overrides and confidence thresholding. The live complaint UI currently uses the rule-based priority policy.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
 M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
@@ -139,7 +139,7 @@ python scripts/verify_backup_restore.py
 
 ## Staging deployment
 
-To bootstrap a containerized staging environment with PostgreSQL 16, Django Gunicorn web service, and background automation worker:
+To bootstrap a containerized staging environment with PostgreSQL 16, Django Gunicorn web service, and background automation worker, first set the required `CAMPUSOPS_DB_PASSWORD`, `CAMPUSOPS_SECRET_KEY`, and `CAMPUSOPS_ALLOWED_HOSTS` values described in the runbook:
 
 ```bash
 docker compose -f deploy/docker-compose.staging.yml up -d --build
@@ -178,6 +178,6 @@ deliverables/              Preserved plans, PDFs, diagrams, and prototype status
 data/                      Local database, exports, backups, and protected uploads
 ```
 
-Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), usability study findings are in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the final BTP evaluation and demonstration guide is in [docs/final-release-and-btp-evaluation.md](docs/final-release-and-btp-evaluation.md).
+Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), the pending usability study protocol is in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the final BTP evaluation and demonstration guide is in [docs/final-release-and-btp-evaluation.md](docs/final-release-and-btp-evaluation.md).
 
-All milestones (M1–M6) and Stage 6 NLP complaint intelligence are fully implemented and verified. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are explicitly out of scope by design.
+The core software milestones are implemented. Staging deployment, live campus policy approval, and the supervised pilot still require evidence in the target environment. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are out of scope.

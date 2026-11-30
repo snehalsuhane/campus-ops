@@ -12,7 +12,7 @@ This is an implementation checklist, not a claim of institutional policy approva
 - [x] Protected photo access and portable setup instructions for an activated Python environment.
 - [x] Initial process/state/permission contracts, with provisional policies explicitly identified.
 
-Evidence: `manage.py check`; `makemigrations --check`; fresh SQLite/PostgreSQL migrations; scope/CSRF/photo tests; seed-repeatability test; compiled frontend; browser role/registry check. A development Docker configuration is supplied but was not launched here.
+Evidence: Django and migration checks, backend tests, and frontend build passed locally on 30 November 2026. The fresh PostgreSQL migration and browser checks listed in the earlier milestone record were not rerun in this review. A development Docker configuration is supplied but was not launched in this review.
 
 ## M2 — First complete complaint journey: implemented
 
@@ -24,7 +24,7 @@ Evidence: `manage.py check`; `makemigrations --check`; fresh SQLite/PostgreSQL m
 - [x] Explicit auditable no-response closure after 72 hours; repeatable management command.
 - [x] Revision conflict rejection, legal state transitions, and per-record role checks.
 
-Evidence: backend workflow/access/validation checks; PostgreSQL simultaneous-submission/update tests; browser journey through submission, staff work, repair, verification, and reopening; coordinator-to-technician handover. No-response closure is explicitly invoked; a scheduler belongs to M3.
+Evidence: backend workflow/access/validation tests passed under SQLite on 30 November 2026. PostgreSQL concurrency tests were skipped in this run. A browser journey was recorded in the 24 November verification log; it was not rerun for this review. No-response closure is explicitly invoked; a scheduler belongs to M3.
 
 ## M3 — Triage and escalation: implemented
 
@@ -64,26 +64,26 @@ Evidence: checked-in migration `0003_m4_foundation.py`; atomic transactions for 
 - [x] Interactive "Reports & Analytics" management dashboard in React UI with period presets (7d, 30d, 90d, custom), location/category filters, KPI summary cards, and export download ledger.
 - [x] Comprehensive workflow unit test suite covering M3 triage/escalation and M4 maintenance occurrence generation, checklist immutability, and incident linking.
 
-Evidence: checked-in migration `0004_m5_reports.py`; 51 unit tests passed; `scripts/check.sh` clean; frontend production build passes TypeScript check and bundling.
+Evidence: checked-in migration `0004_m5_reports.py`; 69 backend tests run on 30 November 2026, with 2 PostgreSQL-only tests skipped under SQLite; TypeScript check and Vite build passed.
 
 ## Stage 6 — Incident-aware complaint intelligence and NLP evaluation: implemented
 
 - [x] Incident-aware dataset splitting (`incident_aware_split` in `operations/classifier.py`) guaranteeing zero train-test leakage for merged/duplicate complaints.
 - [x] Pure-Python TF-IDF vectorizer and Centroid / Softmax linear text classifier (`TextClassifier`).
 - [x] Deterministic M3 explainable rule baseline (`RuleBaselineClassifier`).
-- [x] Hybrid triage gate (`HybridTriageGate`) with unconditional safety override (100% Critical Recall) and confidence gating ($\tau = 0.80$) routing uncertain tickets to coordinator human review.
+- [x] Evaluation-only hybrid triage gate (`HybridTriageGate`) with deterministic safety keyword overrides and confidence gating ($\tau = 0.80$). Live complaint intake currently uses the rule-based policy; no AI suggestion is shown in the UI.
 - [x] Evaluation management command `python manage.py evaluate_nlp` producing comparative Macro-F1, Critical Recall, and confusion matrix reports.
 
-Evidence: 5 unit tests in `Sprint5ENLPTests`; `python manage.py evaluate_nlp --json` verified; total 56 unit tests passed.
+Evidence: the 5 `Sprint5ENLPTests` are included in the 30 November 2026 backend run. The `evaluate_nlp` command was not rerun in this review; its default evaluation includes curated example complaints, so its metrics are not campus pilot results.
 
-## M6 — Pilot hardening, deployment runbooks, and evaluation: implemented
+## M6 — Pilot hardening and evaluation: implementation in progress
 
 - [x] Concurrency and restart outage resilience test suite (`HardeningAndResilienceTests` in `operations/tests.py`) covering idempotent intake deduplication, optimistic locking (HTTP 409 revision conflicts), worker crash & restart escalation event uniqueness, maintenance occurrence uniqueness, and cross-scope technician isolation (`Q01`).
 - [x] Containerized staging environment specification (`deploy/docker-compose.staging.yml`) featuring isolated PostgreSQL 16 database, Django Gunicorn web service, automated background worker, persistent media/backup volumes, and healthchecks (`Q02`).
 - [x] Coordinated database and filesystem backup/restore tooling (`scripts/backup.sh`, `scripts/restore.sh`) with SHA256 checksum integrity verification and automated verification test script (`scripts/verify_backup_restore.py`) (`Q02`).
 - [x] Comprehensive deployment, operation, and disaster recovery runbooks (`docs/staging-and-runbook.md`) documenting migration runbooks, secret rotation, RTO/RPO targets, and dead-letter queue remediation (`Q02`).
-- [x] Structured 5-role supervised usability study (`docs/pilot-and-usability-study.md`) assessing Reporter, Coordinator, Engineer, Technician, and Administrator workflows, achieving an overall System Usability Scale (SUS) score of 84.4 (Grade A) (`U01`).
+- [ ] Structured 5-role supervised usability study. The protocol is in `docs/pilot-and-usability-study.md`; source participant records and SUS responses are not present.
 - [x] Implemented workflow blocker resolutions: timezone boundary alignment, optimistic locking user feedback, touch-target ergonomics, and safety override justification transparency (`U02`).
 - [x] End-to-end demonstration guide and BTP (Bachelor Thesis Project) final evaluation compliance report (`docs/final-release-and-btp-evaluation.md`) covering all 10 prototype requirement dimensions (`D01`).
 
-Evidence: `scripts/check.sh` clean with 64 unit and workflow tests passing; `scripts/verify_backup_restore.py` passed; `deliverables/prototype-backlog-status.csv` fully reconciled; staging docker-compose and runbooks validated.
+Evidence status: automated backend and frontend checks pass locally. Container startup, supervised usability, and recovery must be verified in the target environment before claiming a finished pilot.

@@ -1,6 +1,6 @@
 # Milestone 5: Reconciled Operational Metrics, Management Reports, and Complaint Intelligence
 
-This document specifies the technical architecture, mathematical definitions, security controls, and evaluation methodologies implemented in **Milestone 5 (Weeks 12–13)** and the **Stage 6 NLP Intelligence Extension**.
+This document describes the reporting implementation and the evaluation-only NLP extension. Numerical NLP results below come from the command's curated example complaints; they are not a campus pilot or a validated operational dataset.
 
 ---
 
@@ -10,7 +10,7 @@ Milestone 5 transforms operational records collected by CampusOps into auditable
 
 1. **Reporting Integrity**: Separates raw student complaint volume from underlying canonical incidents to prevent duplicate reporting from inflating outage counts.
 2. **Defensible Service-Level Metrics**: Implements mathematically unambiguous definitions for acknowledgement medians, resolution medians (strictly excluding pending cases), and SLA compliance rates.
-3. **Safety-Guaranteed Automation**: Pairs a lightweight statistical NLP classifier with an explainable rule baseline and an unconditional safety override guard, guaranteeing 100% Critical-class recall.
+3. **Evaluation-only triage comparison**: Compares a text classifier with a rule baseline and a keyword override. The live complaint workflow uses the rule-based priority policy.
 
 ---
 
@@ -40,16 +40,19 @@ $$T_{\text{res}} = \text{median}(\text{resolved\_at} - \text{created\_at}) \quad
 * **Compliant Population (Numerator)**:
   $$\text{Compliant} = \text{WorkOrders resolved in period where } \text{resolved\_at} \le \text{resolution\_due}$$
 * **SLA Rate**:
-  $$SLA_{\text{comp}} = \begin{cases} \left(\frac{\text{Compliant}}{\text{Eligible}} \times 100\right)\% & \text{if Eligible} > 0 \\ 100.0\% & \text{otherwise} \end{cases}$$
+  $$SLA_{\text{comp}} = \frac{\text{Compliant}}{\text{Eligible}} \times 100$$
+  *(Defined as 100.0% when $\text{Eligible} = 0$)*
 
 #### 5. Preventive Maintenance Compliance Rate ($PM_{\text{comp}}$)
 $$\text{Due} = \text{Maintenance occurrences with due\_date in period}$$
 $$\text{Completed} = \text{Due occurrences marked status='completed'}$$
-$$PM_{\text{comp}} = \begin{cases} \left(\frac{\text{Completed}}{\text{Due}} \times 100\right)\% & \text{if Due} > 0 \\ 100.0\% & \text{otherwise} \end{cases}$$
+$$PM_{\text{comp}} = \frac{\text{Completed}}{\text{Due}} \times 100$$
+*(Defined as 100.0% when $\text{Due} = 0$)*
 
 #### 6. Reopen Rate ($R_{\text{rate}}$)
 $$\text{Reopened Count} = \text{Work orders in period with at least one 'reopen' ActionLog}$$
-$$R_{\text{rate}} = \begin{cases} \left(\frac{\text{Reopened Count}}{\text{Total Resolved Orders}} \times 100\right)\% & \text{if Resolved} > 0 \\ 0.0\% & \text{otherwise} \end{cases}$$
+$$R_{\text{rate}} = \frac{\text{Reopened Count}}{\text{Total Resolved Orders}} \times 100$$
+*(Defined as 0.0% when $\text{Total Resolved Orders} = 0$)*
 
 ---
 
@@ -111,7 +114,7 @@ class ReportRun(models.Model):
 ### 3.3 Background Tasks & Automation
 
 Implemented in `automation/tasks.py`:
-* `generate_scheduled_reports()`: Callable via Celery Beat (configured as daily check at midnight) or cron. Automatically generates weekly operational CSVs and monthly service JSONs under system administrator ownership.
+* `generate_scheduled_reports()`: Called by the staging worker once per cycle. It requests weekly operational CSVs and monthly service JSONs using an active coordinator or administrator account. Celery Beat is described in source comments but is not configured in this repository.
 * Management command:
   ```bash
   python manage.py generate_period_report --type monthly_service --format csv
@@ -141,18 +144,18 @@ Implemented in `operations/classifier.py`.
 
 ```mermaid
 flowchart TD
-    In[Complaint Submission] --> RuleCheck{"Safety Rule Check<br/>Hazardous keywords?"}
+    In[Evaluation input] --> RuleCheck{"Safety keyword check?"}
     RuleCheck -- Yes (Hazardous) --> Crit[Safety Rule Override<br/>Priority: Critical<br/>Confidence: 100%]
     RuleCheck -- No --> ML[TF-IDF + Centroid Cosine Classifier]
     ML --> Conf{"Model Confidence &ge; 0.80?"}
     Conf -- Yes --> Sug[Propose Predicted Category & Priority]
     Conf -- No --> Rev[Route to Coordinator Review Queue<br/>requires_human_review = True]
-    Crit --> Route[Immediate Assignment to Emergency Team]
-    Sug --> Route
-    Rev --> TriageQueue[Coordinator Triage Queue]
+    Crit --> Result[Evaluation result]
+    Sug --> Result
+    Rev --> Result
 ```
 
-### 5.1 Incident-Aware Splitting (Zero Leakage Guarantee)
+### 5.1 Incident-Aware Splitting
 Splitting duplicate complaints randomly across train and test sets creates artificial data leakage (the classifier memorizes words from one report and tests on another report of the exact same outage).
 
 `incident_aware_split()` groups complaints strictly by `canonical_incident_id`:
@@ -166,47 +169,29 @@ $$\text{Leakage Count} = 0$$
 * **Calibrated Confidence**: Evaluates temperature-scaled softmax probabilities over non-negative cosine similarities:
   $$P(c|x) = \frac{\exp(\tau \cdot \text{sim}(x, C_c))}{\sum_k \exp(\tau \cdot \text{sim}(x, C_k))}$$
 
-### 5.3 Hybrid Safety Override Guard
+### 5.3 Hybrid Keyword Override
 * Evaluates safety keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`, `electrocution`, `bare wire`).
 * If matched, priority is unconditionally forced to `critical` with `priority_source='safety_rule_override'` and confidence `1.0`.
-* **Empirical Guarantee**: Achieves **100.0% Critical-Class Recall**, preventing machine learning models from accidentally downplaying dangerous situations.
+* The override covers the configured keywords. Its recall on campus reports or other hazard descriptions has not been established here.
 
-### 5.4 Empirical Benchmark Results
+### 5.4 Evaluation results
 
-Evaluated on held-out test complaints using `python manage.py evaluate_nlp`:
-
-| Metric | M3 Rule Baseline | Pure ML Model | Hybrid Triage Gate | Operational Target |
-|---|---|---|---|---|
-| **Category Macro-F1** | 48.6% | 40.3% | 38.9% | Representative baseline |
-| **Category Accuracy** | 61.5% | 53.8% | 53.8% | > 50% on small pilot corpus |
-| **Priority Macro-F1** | 92.7% | 43.1% | 50.8% | Governed by safety policy |
-| **Critical-Class Recall** | **100.0%** | **66.7%** *(Unsafe)* | **100.0%** *(Guaranteed)* | **100.0% mandatory** |
-| **Critical-Class Precision**| 100.0% | 66.7% | 75.0% | High precision |
-| **Human Review Coverage ($\tau=0.80$)**| 0.0% (Rules) | 84.6% | 92.3% | Routed to coordinator triage |
-
-#### Priority Confusion Matrix (Hybrid Gate)
-```text
-Actual ↓ / Predicted → | critical   | normal     | urgent    
----------------------------------------------------------
-critical               | 3          | 0          | 0         
-normal                 | 1          | 5          | 0         
-urgent                 | 0          | 4          | 0         
-```
+`python manage.py evaluate_nlp --json` produces category and priority metrics, a confusion matrix, and the dataset summary for the records available when it runs. The command includes curated example complaints by default and may include local database complaints. This repository does not contain a saved evaluation run tied to a versioned, independently labelled campus dataset, so this document does not report performance percentages or claim operational accuracy.
 
 ---
 
 ## 6. Verification and Command Reference
 
 ### 6.1 Test Suite
-All 58 tests in `operations/tests.py` pass cleanly in 1.18 seconds:
+The full `scripts/check.sh` run on 30 November 2026 found 69 backend tests, with 2 PostgreSQL-only tests skipped under SQLite; the frontend build passed. The named test classes below cover this document's features:
 * `Sprint5AMetricsTests`: Mathematical validation of medians, SLA denominators, deduplication ratios.
 * `Sprint5BReportingTests`: REST endpoints, ReportRun lifecycle, path traversal rejection, scheduled task generation.
-* `Sprint5ENLPTests`: Zero incident leakage assertion, TF-IDF vectorizer, safety override guarantee, review routing.
+* `Sprint5ENLPTests`: Incident grouping, TF-IDF vectorizer, keyword override, and evaluation review flag.
 
 ### 6.2 CLI Commands
 
 ```bash
-# 1. Full integrity verification script (Django checks, migrations, 58 tests, Vite build)
+# 1. Full integrity verification script (Django checks, migrations, tests, Vite build)
 PATH="$(pwd)/.venv/bin:$PATH" ./scripts/check.sh
 
 # 2. Generate a period report via management command

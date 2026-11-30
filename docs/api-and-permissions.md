@@ -65,10 +65,10 @@ Access to `/api/reports/metrics`, `/api/reports/runs`, and report downloads is s
 
 ## Machine Learning & Hybrid Triage (Stage 6)
 
-The complaint classification system combines explainable deterministic rules with a statistical text classifier under a safety-first hybrid gate:
+The following classifier and hybrid gate are used by the evaluation command. Live complaint intake uses the rule-based priority policy; the UI does not present classifier suggestions or route low-confidence predictions:
 - **Incident-Aware Splitting**: Prevents duplicate report data leakage by enforcing that complaints belonging to the same canonical incident remain strictly in the same split ($\text{Train} \cap \text{Test} = \emptyset$).
-- **Safety Override Guard**: Hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) unconditionally force priority to `critical` (`priority_source='safety_rule_override'`), guaranteeing 100% Critical-class recall.
-- **Confidence Gating**: Predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True` and route the complaint to the coordinator triage queue.
+- **Keyword override**: In the evaluation gate, matching hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) force priority to `critical` (`priority_source='safety_rule_override'`). Recall beyond the example dataset has not been measured here.
+- **Confidence gating**: In evaluation output, predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True`. This does not create a live coordinator queue item.
 
 ## Concurrency & Hardening Guarantees (M6)
 
@@ -79,6 +79,6 @@ The complaint classification system combines explainable deterministic rules wit
 
 ## Limits & Production Boundaries
 
-Provisional deadlines run continuously from submission: Critical acknowledgement 15m / resolution 4h; Urgent 2h / 24h; Normal 8h / 72h. SQLite supports zero-service local development; PostgreSQL 16 is the verified engine for staging and production concurrency (`deploy/docker-compose.staging.yml`). 
+Provisional deadlines run continuously from submission: Critical acknowledgement 15m / resolution 4h; Urgent 2h / 24h; Normal 8h / 72h. SQLite supports zero-service local development; PostgreSQL 16 is configured for staging (`deploy/docker-compose.staging.yml`). PostgreSQL concurrency tests and container startup remain target-environment verification gates.
 
 Future institutional extensions beyond the prototype scope include campus Single Sign-On (SAML / OAuth2), WebPush PWA notifications, and multi-campus organizational federation. Real-time IoT sensor telemetry, BMS ingestion, and continuous energy monitoring remain explicitly out-of-scope by design.
