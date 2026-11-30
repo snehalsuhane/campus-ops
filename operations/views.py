@@ -50,7 +50,7 @@ def body(request):
 @require_http_methods(['GET'])
 def session(request):
     return JsonResponse({'user': person(request.user) if request.user.is_authenticated else None,
-                         'prototype': True})
+                         'prototype': settings.DEBUG or os.environ.get('CAMPUSOPS_SEED_DEMO') == '1'})
 
 
 @require_http_methods(['POST'])
@@ -78,8 +78,8 @@ def sign_out(request):
 @require_http_methods(['GET'])
 def registry(request):
     locations = [{'id': loc.pk, 'name': loc.name, 'full_name': loc.full_name, 'kind': loc.kind, 'parent_id': loc.parent_id}
-                 for loc in Location.objects.select_related('parent__parent').all()]
-    assets = list(Asset.objects.values('id', 'name', 'code', 'location_id', 'category'))
+                 for loc in Location.objects.filter(is_active=True).select_related('parent__parent').all()]
+    assets = list(Asset.objects.filter(location__is_active=True).values('id', 'name', 'code', 'location_id', 'category'))
     staff = [person(u) for u in get_user_model().objects.filter(is_active=True, profile__role__in=['technician', 'engineer', 'coordinator'])]
     if role(request.user) in ['reporter', 'technician']:
         staff = []
@@ -95,17 +95,29 @@ def complaints(request):
         complaint, created = submit_complaint(request.user, data, request.headers.get('Idempotency-Key'), request.FILES.get('photo'))
         return JsonResponse({'complaint': summary(complaint)}, status=201 if created else 200)
     queryset = visible_complaints(request.user)
+    queue = request.GET.get('queue', '')
+    if queue and role(request.user) == 'reporter':
+        raise ApiError('Staff queues are not available to reporters.', 403)
+    if queue == 'unassigned':
+        queryset = queryset.filter(incident__work_order__assignee__isnull=True).exclude(
+            incident__work_order__state__in=['resolved', 'closed'])
+    elif queue == 'overdue':
+        now = timezone.now()
+        queryset = queryset.exclude(incident__work_order__state__in=['resolved', 'closed']).filter(
+            Q(incident__work_order__resolution_due__lt=now) |
+            Q(incident__work_order__acknowledged_at__isnull=True,
+              incident__work_order__acknowledgement_due__lt=now))
+    elif queue == 'critical':
+        queryset = queryset.exclude(incident__work_order__state__in=['resolved', 'closed'])
+    elif queue:
+        raise ApiError('Unknown staff queue.')
     # Priority filter: resolve via PriorityDecision subquery since it's no longer a WorkOrder field.
     if request.GET.get('priority'):
         p = request.GET['priority']
-        latest_pd_wos = (
-            PriorityDecision.objects
-            .order_by('work_order_id', '-created_at')
-            .distinct('work_order_id')
-            .filter(priority=p)
-            .values_list('work_order_id', flat=True)
-        )
-        queryset = queryset.filter(incident__work_order_id__in=latest_pd_wos)
+        latest_priority = Subquery(PriorityDecision.objects.filter(
+            work_order=OuterRef('incident__work_order')
+        ).order_by('-created_at', '-id').values('priority')[:1])
+        queryset = queryset.annotate(latest_priority=latest_priority).filter(latest_priority=p)
     for key, field in [('state', 'incident__work_order__state'), ('category', 'category')]:
         if request.GET.get(key):
             queryset = queryset.filter(**{field: request.GET[key]})
@@ -114,6 +126,13 @@ def complaints(request):
         queryset = queryset.filter(Q(title__icontains=term) | Q(reference__icontains=term) | Q(description__icontains=term))
     if request.GET.get('assigned') == 'me':
         queryset = queryset.filter(incident__work_order__assignee=request.user)
+    if queue == 'critical':
+        latest_priority = Subquery(PriorityDecision.objects.filter(
+            work_order=OuterRef('incident__work_order')
+        ).order_by('-created_at', '-id').values('priority')[:1])
+        queryset = queryset.annotate(queue_priority=latest_priority).filter(queue_priority='critical')
+    if queue:
+        queryset = queryset.order_by('incident__work_order__resolution_due', 'created_at')
     paginator = Paginator(queryset, 30)
     page = paginator.get_page(request.GET.get('page', 1))
     return JsonResponse({'results': [summary(c) for c in page], 'count': paginator.count,
@@ -197,7 +216,7 @@ def dashboard(request):
     # M4 Sprint B: upcoming maintenance count
     from .models import MaintenanceOccurrence
     upcoming_maintenance = MaintenanceOccurrence.objects.filter(
-        due_date__lte=datetime.date.today() + datetime.timedelta(days=30),
+        due_date__lte=timezone.localdate() + datetime.timedelta(days=30),
         status__in=['pending', 'generated'],
     ).count()
 
@@ -369,14 +388,15 @@ def maintenance_occurrences(request):
     from .models import MaintenanceOccurrence
     if role(request.user) == 'reporter':
         raise ApiError('Maintenance occurrences are accessible to staff only.', 403)
-    cutoff = datetime.date.today() + datetime.timedelta(days=30)
+    today = timezone.localdate()
+    cutoff = today + datetime.timedelta(days=30)
     qs = (
         MaintenanceOccurrence.objects
         .select_related('schedule', 'completed_by')
-        .filter(due_date__lte=cutoff, status__in=['pending', 'generated'])
+        .filter(Q(due_date__lte=cutoff, status__in=['pending', 'generated']) |
+                Q(status='skipped', skipped_at__date__gte=today - datetime.timedelta(days=30)))
         .order_by('due_date')
     )
-    today = datetime.date.today()
     results = []
     for occ in qs:
         d = _occurrence_dict(occ)
@@ -401,9 +421,10 @@ def maintenance_occurrence_detail(request, occurrence_id):
     except MaintenanceOccurrence.DoesNotExist:
         raise ApiError('Occurrence not found.', 404)
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     data = _occurrence_dict(occ)
     data['overdue'] = occ.due_date < today and occ.status in ('pending', 'generated')
+    data['schedule_template'] = occ.schedule.checklist_template
 
     # Include checklist result if present.
     if hasattr(occ, 'checklist_result'):
@@ -520,6 +541,31 @@ def incident_detail(request, incident_id):
             'complaints': complaints_data,
         }
     })
+
+
+@api
+@require_http_methods(['GET'])
+def incident_candidates(request, incident_id):
+    if role(request.user) not in ['coordinator', 'administrator']:
+        raise ApiError('Only coordinators and administrators can find duplicate incidents.', 403)
+    source = visible_complaints(request.user).filter(incident_id=incident_id).first()
+    if not source:
+        raise ApiError('Incident not found.', 404)
+    term = request.GET.get('q', '').strip()[:100]
+    candidates = visible_complaints(request.user).exclude(incident_id=incident_id).filter(
+        incident__canonical__isnull=True)
+    if term:
+        candidates = candidates.filter(Q(reference__icontains=term) | Q(title__icontains=term) |
+                                       Q(asset__code__icontains=term) | Q(location__name__icontains=term))
+    else:
+        candidates = candidates.filter(Q(location_id=source.location_id) |
+                                       Q(asset_id=source.asset_id, asset__isnull=False))
+    candidates = candidates.order_by('-created_at')[:20]
+    return JsonResponse({'results': [
+        {'incident_id': c.incident_id, 'reference': c.reference, 'title': c.title,
+         'location': c.location.full_name, 'state': c.incident.work_order.state}
+        for c in candidates
+    ]})
 
 
 @api

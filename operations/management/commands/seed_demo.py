@@ -1,18 +1,15 @@
 """Add an idempotent demonstration setup; never reset existing operational work."""
-from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
-from django.utils import timezone
-from operations.models import Profile, Location, StaffScope, Asset, ResponsibilityMapping, Complaint, WorkOrder
-from operations.services import submit_complaint, apply_action
+from operations.models import Profile, Location, StaffScope, Asset, ResponsibilityMapping
 
 
 class Command(BaseCommand):
-    help = 'Seed clearly labelled demonstration accounts, campus registry and complaint examples.'
+    help = 'Seed demonstration accounts and the campus location catalog without resetting existing work.'
 
     def handle(self, *args, **options):
-        accounts = [('student', 'Aarav', 'Sharma', 'reporter', 'Student · Hostel A'),
-                    ('resident', 'Meera', 'Rao', 'reporter', 'Staff resident · Faculty housing'),
+        accounts = [('student', 'Aarav', 'Sharma', 'reporter', 'Student'),
+                    ('resident', 'Meera', 'Rao', 'reporter', 'Campus resident'),
                     ('engineer', 'Priya', 'Menon', 'engineer', 'Facilities engineer'),
                     ('technician', 'Ravi', 'Kumar', 'technician', 'Maintenance technician'),
                     ('coordinator', 'Ananya', 'Iyer', 'coordinator', 'Facility coordinator'),
@@ -28,52 +25,32 @@ class Command(BaseCommand):
             Profile.objects.get_or_create(user=user, defaults={'role': user_role, 'designation': designation})
             users[username] = user
         campus, _ = Location.objects.get_or_create(name='Campus', kind='campus', parent=None)
-        hostel, _ = Location.objects.get_or_create(name='Hostel A', kind='building', parent=campus)
-        academic, _ = Location.objects.get_or_create(name='Academic Block', kind='building', parent=campus)
-        housing, _ = Location.objects.get_or_create(name='Faculty Housing', kind='building', parent=campus)
-        locations = {}
-        for name, parent in [('East staircase', hostel), ('Room 214', hostel), ('Ground-floor washroom', hostel),
-                             ('Lecture Hall 102', academic), ('Physics Lab', academic), ('Library corridor', academic),
-                             ('Flat B-12', housing)]:
-            locations[name], _ = Location.objects.get_or_create(name=name, parent=parent, kind='room')
-        for username in ['engineer', 'technician']:
-            for building in [hostel, academic]:
-                StaffScope.objects.get_or_create(user=users[username], location=building, category='')
-        StaffScope.objects.get_or_create(user=users['coordinator'], location=campus, category='')
-        for building in [hostel, academic]:
-            for category in ['lighting', 'electrical', 'hvac', 'plumbing']:
-                ResponsibilityMapping.objects.get_or_create(location=building, category=category, defaults={'owner': users['engineer']})
-        for code, name, category, loc in [('LT-H01', 'Staircase ceiling light', 'lighting', 'East staircase'),
-                                           ('AC-L102', 'Lecture hall AC', 'hvac', 'Lecture Hall 102'),
-                                           ('EL-P01', 'Lab socket panel', 'electrical', 'Physics Lab')]:
-            Asset.objects.get_or_create(code=code, defaults={'name': name, 'category': category, 'location': locations[loc]})
-        examples = [
-            ('Staircase light keeps flickering', 'The east staircase light flickers and makes the steps difficult to see at night.', 'East staircase', 'lighting', 'in_progress', False),
-            ('Water leaking below the washbasin', 'Water is leaking from the washbasin pipe onto the washroom floor.', 'Ground-floor washroom', 'plumbing', 'assigned', False),
-            ('Lecture hall AC is not cooling', 'The air conditioner is running but the room stays warm during classes.', 'Lecture Hall 102', 'hvac', 'acknowledged', False),
-            ('Burning smell near lab socket', 'There is a burning smell and sparking near the lab socket panel.', 'Physics Lab', 'electrical', 'assigned', True),
-            ('Room ceiling light not working', 'The main ceiling light in room 214 has stopped working since yesterday.', 'Room 214', 'lighting', 'resolved', False),
-            ('Library corridor light replaced', 'One corridor light was not working and needed a replacement.', 'Library corridor', 'lighting', 'closed', False),
-            ('Loose handrail in hostel staircase', 'The handrail on the landing is loose and needs an inspection.', 'East staircase', 'other', 'submitted', False),
-            ('Tap dripping in faculty flat', 'The kitchen tap continues to drip even after turning it off.', 'Flat B-12', 'plumbing', 'submitted', False),
+        campus_names = [
+            'Engineering Department 1 (ED1)', 'Engineering Department 2 (ED2)',
+            'Science Department 1 (SD1)', 'Science Department 2 (SD2)',
+            'Central Instrumentation Facility 1 (CIF1)', 'Central Instrumentation Facility 2 (CIF2)',
+            'Lecture Hall Complex (LHC)', 'Lecture Hall 300', 'Lecture Hall 500',
+            'LDC', 'Mathematics Department', 'Health Center', 'Mess Block',
+            'Faculty Building 1', 'Faculty Building 2', 'Faculty Building 3',
+            'Girls Hostel 1', 'Boys Hostel 1', 'Boys Hostel 2', 'Merit Student Housing (MSH)',
         ]
-        for i, (title, description, location, category, target_state, safety) in enumerate(examples):
-            reporter = users['resident'] if location == 'Flat B-12' else users['student']
-            complaint, created = submit_complaint(reporter, {'title': title, 'description': description, 'category': category,
-                'location_id': locations[location].pk, 'safety_concern': safety}, f'demo-example-{i}')
-            if not created: continue
-            def act(action, note=''):
-                order = WorkOrder.objects.get(incident=complaint.incident)
-                actor = reporter if action == 'verify' else users['engineer']
-                apply_action(actor, complaint, {'action': action, 'note': note, 'revision': order.revision})
-            if target_state in ['acknowledged', 'in_progress', 'resolved', 'closed']: act('acknowledge')
-            if target_state in ['in_progress', 'resolved', 'closed']: act('start', 'Inspection in progress.')
-            if target_state in ['resolved', 'closed']: act('resolve', 'Replaced the lamp and checked the fitting. Light is working normally.')
-            if target_state == 'closed': act('verify', 'Confirmed: the light is working again.')
-            received = timezone.now() - timedelta(hours=18 + i * 7)
-            Complaint.objects.filter(pk=complaint.pk).update(created_at=received)
-            if i == 1:
-                WorkOrder.objects.filter(incident=complaint.incident).update(acknowledgement_due=timezone.now() - timedelta(hours=2))
+        for name in campus_names:
+            Location.objects.update_or_create(
+                name=name, parent=campus, defaults={'kind': 'building', 'is_active': True}
+            )
+        Location.objects.update_or_create(
+            name='Street Lights', parent=campus, defaults={'kind': 'outdoor', 'is_active': True}
+        )
+        for username in ['engineer', 'technician', 'coordinator']:
+            StaffScope.objects.get_or_create(user=users[username], location=campus, category='')
+        # Historical demo records retain their original locations. Retire those places
+        # from intake and remove only the demo engineer's old routing rules.
+        old_buildings = Location.objects.filter(parent=campus, name__in=[
+            'Hostel A', 'Academic Block', 'Faculty Housing',
+        ])
+        ResponsibilityMapping.objects.filter(location__in=old_buildings, owner=users['engineer']).delete()
+        Location.objects.filter(parent__in=old_buildings).update(is_active=False)
+        old_buildings.update(is_active=False)
         self.stdout.write(self.style.SUCCESS('Demo seed ready. Password for each new demo account: CampusOps@123'))
         self.stdout.write('Accounts: student, resident, engineer, technician, coordinator, admin. These are local demonstration accounts.')
 

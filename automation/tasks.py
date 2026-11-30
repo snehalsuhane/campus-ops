@@ -328,18 +328,8 @@ def _escalation_contacts(order: WorkOrder, level: int):
 
     location = first_complaint.location
     category = first_complaint.category
-    from operations.services import ancestors
-
-    mapping = None
-    for loc_id in ancestors(location):
-        mapping = (
-            ResponsibilityMapping.objects
-            .filter(location_id=loc_id, category=category)
-            .select_related('owner', 'backup', 'escalation_contact')
-            .first()
-        )
-        if mapping:
-            break
+    from operations.services import find_responsibility
+    mapping = find_responsibility(location, category)
 
     if level == 0:
         # Notify the current assignee, or the mapping owner if unassigned.
@@ -399,7 +389,7 @@ def generate_maintenance_occurrences() -> dict:
     )
     from operations.services import find_owner, POLICY_VERSION
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     horizon = today + datetime.timedelta(days=7)  # generate up to 7 days ahead
     counts = {'schedules_checked': 0, 'occurrences_created': 0, 'errors': 0}
 
@@ -515,6 +505,7 @@ def generate_scheduled_reports() -> dict:
     Returns: {'reports_generated': N, 'errors': N, 'run_ids': [...]}
     """
     from operations.services import create_report_run, execute_report_run
+    from operations.models import ReportRun
 
     User = get_user_model()
     admin_user = (
@@ -544,6 +535,13 @@ def generate_scheduled_reports() -> dict:
 
     for report_type, fmt, params in scheduled_configs:
         try:
+            latest = ReportRun.objects.filter(report_type=report_type, export_format=fmt,
+                                              parameters=params).order_by('-created_at').first()
+            if latest:
+                if latest.status == 'completed':
+                    continue
+                if latest.created_at and latest.created_at > timezone.now() - timedelta(minutes=15):
+                    continue
             run = create_report_run(
                 admin_user, report_type=report_type, export_format=fmt, parameters=params
             )

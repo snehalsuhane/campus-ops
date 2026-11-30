@@ -44,6 +44,7 @@ class Location(models.Model):
     name = models.CharField(max_length=120)
     kind = models.CharField(max_length=20, choices=[('campus', 'Campus'), ('building', 'Building'), ('floor', 'Floor'), ('room', 'Room'), ('outdoor', 'Outdoor')])
     parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='children')
+    is_active = models.BooleanField(default=True)
 
     @property
     def full_name(self):
@@ -112,7 +113,9 @@ class Complaint(models.Model):
     title = models.CharField(max_length=160)
     description = models.TextField()
     location = models.ForeignKey(Location, on_delete=models.PROTECT)
+    location_detail = models.CharField(max_length=240, blank=True)
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.PROTECT)
+    equipment_detail = models.CharField(max_length=240, blank=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
     safety_concern = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)

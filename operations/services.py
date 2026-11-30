@@ -103,7 +103,9 @@ def summary(complaint):
         'description': complaint.description,
         'category': complaint.category,
         'location': {'id': complaint.location_id, 'name': complaint.location.full_name},
+        'location_detail': complaint.location_detail,
         'asset': {'id': complaint.asset_id, 'name': complaint.asset.name, 'code': complaint.asset.code} if complaint.asset else None,
+        'equipment_detail': complaint.equipment_detail,
         'priority': order.priority,
         'priority_reason': order.priority_reason,
         'state': order.state,
@@ -164,21 +166,18 @@ def decide_priority(title, description, safety, category, now):
 
 
 def find_owner(location, category):
-    for loc_id in ancestors(location):
-        mapping = ResponsibilityMapping.objects.filter(location_id=loc_id, category=category).select_related('owner').first()
-        if mapping and mapping.owner.is_active and has_scope(mapping.owner, location, category):
-            return mapping.owner
-    return None
+    mapping = find_responsibility(location, category)
+    return mapping.owner if mapping else None
 
 
 def find_responsibility(location, category):
-    """Return the full ResponsibilityMapping (owner + backup + escalation_contact) or None."""
-    for loc_id in ancestors(location):
-        mapping = ResponsibilityMapping.objects.filter(
-            location_id=loc_id, category=category
-        ).select_related('owner', 'backup', 'escalation_contact').first()
-        if mapping and mapping.owner.is_active and has_scope(mapping.owner, location, category):
-            return mapping
+    """Route by category when it has one unambiguous, eligible owner."""
+    mappings = list(ResponsibilityMapping.objects.filter(category=category).select_related(
+        'owner', 'backup', 'escalation_contact'
+    ))
+    eligible = [m for m in mappings if m.owner.is_active and has_scope(m.owner, location, category)]
+    if len({m.owner_id for m in eligible}) == 1 and eligible:
+        return eligible[0]
     return None
 
 
@@ -278,10 +277,23 @@ def submit_complaint(user, data, key, photo=None):
         raise ApiError('Select a valid location and equipment reference.')
     if asset and asset.location_id != location.pk:
         raise ApiError('The selected equipment belongs to a different location.')
+    if location.kind == 'campus' or not location.is_active or (location.parent_id and not location.parent.is_active):
+        raise ApiError('Select a current campus location.')
+    location_detail = data.get('location_detail', '')
+    if not isinstance(location_detail, str) or len(location_detail.strip()) > 240:
+        raise ApiError('Enter a location detail under 240 characters.')
+    location_detail = location_detail.strip()
+    equipment_detail = data.get('equipment_detail', '')
+    if not isinstance(equipment_detail, str) or len(equipment_detail.strip()) > 240:
+        raise ApiError('Describe equipment in 240 characters or fewer.')
+    equipment_detail = equipment_detail.strip()
+    if location.kind in ['building', 'outdoor'] and not location_detail:
+        raise ApiError('Enter the room, area, road, or nearby landmark.')
     safety = data.get('safety_concern') in [True, 'true', '1']
     prepared = prepare_photo(photo)
     payload = {'title': title, 'description': description, 'category': category, 'location': location.pk,
-               'asset': asset.pk if asset else None, 'safety': safety,
+               'location_detail': location_detail,
+               'asset': asset.pk if asset else None, 'equipment_detail': equipment_detail, 'safety': safety,
                'photo': hashlib.sha256(prepared).hexdigest() if prepared else None}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     # Per-user locking serialises concurrent retry requests on PostgreSQL.
@@ -300,7 +312,8 @@ def submit_complaint(user, data, key, photo=None):
         complaint = Complaint.objects.create(
             reference=f'COP-{now:%y}-{uuid.uuid4().hex[:6].upper()}',
             reporter=user, incident=incident, title=title, description=description,
-            location=location, asset=asset, category=category, safety_concern=safety,
+            location=location, location_detail=location_detail, asset=asset, equipment_detail=equipment_detail,
+            category=category, safety_concern=safety,
             idempotency_key=key, payload_hash=digest,
         )
         hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[priority]
@@ -1390,6 +1403,7 @@ def execute_report_run(report_run_id):
                         'description': c.description,
                         'category': c.category,
                         'location': c.location.full_name,
+                        'location_detail': c.location_detail,
                         'asset': f'{c.asset.code} · {c.asset.name}' if c.asset else None,
                         'reporter': c.reporter.get_full_name() or c.reporter.username,
                         'assignee': (wo.assignee.get_full_name() or wo.assignee.username) if (wo and wo.assignee) else None,
@@ -1408,7 +1422,7 @@ def execute_report_run(report_run_id):
                 with open(filepath, 'w', newline='', encoding='utf-8') as f:
                     w = csv.writer(f)
                     w.writerow([
-                        'Reference', 'Title', 'Category', 'Location', 'Asset',
+                        'Reference', 'Title', 'Category', 'Location', 'Location Detail', 'Asset',
                         'Reporter', 'Assignee', 'Priority', 'State',
                         'Submitted At', 'Acknowledged At', 'Resolved At', 'Closed At', 'Resolution Due'
                     ])
@@ -1420,6 +1434,7 @@ def execute_report_run(report_run_id):
                             c.title,
                             c.category,
                             c.location.full_name,
+                            c.location_detail,
                             f'{c.asset.code} · {c.asset.name}' if c.asset else '',
                             c.reporter.get_full_name() or c.reporter.username,
                             (wo.assignee.get_full_name() or wo.assignee.username) if (wo and wo.assignee) else '',

@@ -2,7 +2,7 @@ import io
 import json
 import os
 import tempfile
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 from PIL import Image
 from django.contrib.auth import get_user_model
@@ -232,6 +232,50 @@ class WorkflowTests(TestCase):
     def test_asset_location_mismatch_rejected(self):
         self.assertEqual(self.create(location_id=self.other_room.pk, asset_id=self.asset.pk).status_code, 400)
 
+    def test_select_known_location_or_type_building_detail(self):
+        known = self.create(key='known-room')
+        self.assertEqual(known.status_code, 201)
+        self.assertEqual(known.json()['complaint']['location_detail'], '')
+        missing = self.create(key='missing-detail', location_id=self.other_building.pk)
+        self.assertEqual(missing.status_code, 400)
+        typed = self.create(key='typed-detail', location_id=self.other_building.pk,
+                            location_detail='CSE office, second floor')
+        self.assertEqual(typed.status_code, 201)
+        self.assertEqual(typed.json()['complaint']['location_detail'], 'CSE office, second floor')
+        self.other_building.is_active = False
+        self.other_building.save(update_fields=['is_active'])
+        self.assertEqual(self.create(key='retired', location_id=self.other_building.pk,
+                                     location_detail='Office').status_code, 400)
+
+    def test_category_routing_is_not_tied_to_mapping_building(self):
+        StaffScope.objects.create(user=self.users['engineer'], location=self.campus)
+        report = self.create(key='category-route', location_id=self.other_room.pk)
+        self.assertEqual(report.status_code, 201)
+        self.assertEqual(report.json()['complaint']['assignee']['id'], self.users['engineer'].pk)
+
+    def test_staff_queues_and_duplicate_candidates_are_scoped(self):
+        first = self.create(key='queue-a').json()['complaint']
+        second = self.create(key='queue-b', title='Another ceiling light issue').json()['complaint']
+        self.client.force_login(self.users['coordinator'])
+        candidates = self.client.get(f"/api/incidents/{first['incident_id']}/candidates?q=Another")
+        self.assertEqual(candidates.status_code, 200)
+        self.assertEqual(candidates.json()['results'][0]['incident_id'], second['incident_id'])
+        self.assertEqual(self.client.get('/api/complaints?queue=unassigned').status_code, 200)
+        self.client.force_login(self.users['reporter'])
+        self.assertEqual(self.client.get('/api/complaints?queue=unassigned').status_code, 403)
+        self.assertEqual(self.client.get(f"/api/incidents/{first['incident_id']}/candidates").status_code, 403)
+
+    def test_priority_filter_uses_latest_decision_on_sqlite(self):
+        complaint = self.create(key='priority-query').json()['complaint']
+        self.client.force_login(self.users['coordinator'])
+        changed = self.client.post(f"/api/complaints/{complaint['id']}", json.dumps({
+            'action': 'change_priority', 'revision': complaint['revision'],
+            'new_priority': 'urgent', 'note': 'Service is disrupted.'
+        }), content_type='application/json')
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(self.client.get('/api/complaints?priority=urgent').json()['count'], 1)
+        self.assertEqual(self.client.get('/api/complaints?priority=normal').json()['count'], 0)
+
     def test_overdue_counts_match_visible_records(self):
         c = self.record()
         WorkOrder.objects.filter(incident=c.incident).update(acknowledgement_due=timezone.now() - timedelta(minutes=1))
@@ -267,14 +311,13 @@ class WorkflowTests(TestCase):
 
     def test_seed_is_repeatable_and_does_not_reset_work(self):
         call_command('seed_demo', stdout=io.StringIO())
+        self.assertTrue(Location.objects.filter(name='Engineering Department 1 (ED1)', is_active=True).exists())
+        self.assertFalse(Location.objects.filter(name='Hostel A', is_active=True).exists())
         before_count = Complaint.objects.count()
-        c = Complaint.objects.filter(title='Water leaking below the washbasin').first()
-        self.client.force_login(get_user_model().objects.get(username='engineer'))
-        r = self.client.post(f'/api/complaints/{c.pk}', json.dumps({'action': 'acknowledge', 'revision': 0}), content_type='application/json')
-        self.assertEqual(r.status_code, 200)
+        c = self.create(key='preserved-report').json()['complaint']
         call_command('seed_demo', stdout=io.StringIO())
-        self.assertEqual(Complaint.objects.count(), before_count)
-        self.assertEqual(WorkOrder.objects.get(incident=c.incident).state, 'acknowledged')
+        self.assertEqual(Complaint.objects.count(), before_count + 1)
+        self.assertEqual(self.client.get(f"/api/complaints/{c['id']}").status_code, 200)
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -524,6 +567,8 @@ class Sprint5BReportingTests(TestCase):
             self.assertEqual(r.status, 'completed')
             self.assertGreater(r.file_size_bytes, 0)
             self.assertTrue(os.path.exists(r.file_path))
+        self.assertEqual(generate_scheduled_reports()['reports_generated'], 0)
+        self.assertEqual(ReportRun.objects.filter(pk__in=counts['run_ids']).count(), 2)
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -713,12 +758,28 @@ class M4MaintenanceAndLinkingTests(TestCase):
         occ = MaintenanceOccurrence.objects.filter(schedule=schedule).first()
         self.assertIsNotNone(occ)
         self.assertIsNotNone(occ.work_order_id)
+        self.client.force_login(self.coordinator)
+        detail = self.client.get(f'/api/maintenance/occurrences/{occ.pk}')
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()['occurrence']['schedule_template'][0]['label'], 'Check diffuser')
         wo = WorkOrder.objects.get(pk=occ.work_order_id)
         self.assertEqual(wo.source, 'maintenance')
 
         # Idempotency check: running again generates 0 duplicates
         counts2 = generate_maintenance_occurrences()
         self.assertEqual(counts2['occurrences_created'], 0)
+
+    def test_maintenance_generation_uses_campus_local_date(self):
+        schedule = MaintenanceSchedule.objects.create(
+            title='Local date inspection', category='lighting', interval_days=30,
+            location=self.building, owner=self.engineer, created_by=self.coordinator,
+            start_date=date(2026, 11, 25), next_due_date=date(2026, 11, 25),
+            generation_policy='catch_up', checklist_template=[],
+        )
+        with patch('automation.tasks.timezone.localdate', return_value=date(2026, 11, 18)):
+            result = generate_maintenance_occurrences()
+        self.assertEqual(result['occurrences_created'], 1)
+        self.assertTrue(MaintenanceOccurrence.objects.filter(schedule=schedule, due_date=date(2026, 11, 25)).exists())
 
     def test_checklist_submission_and_snapshot(self):
         from .services import submit_checklist
@@ -957,6 +1018,20 @@ class HardeningAndResilienceTests(TestCase):
         self.assertEqual(c1.reference, c2.reference)
         # Verify exactly one complaint and incident created
         self.assertEqual(Complaint.objects.filter(idempotency_key='idem-key-test-01').count(), 1)
+
+    def test_unlisted_equipment_description_is_saved_and_shown(self):
+        from operations.services import submit_complaint, summary
+        complaint, _ = submit_complaint(self.reporter, {
+            'title': 'Broken corridor fan',
+            'description': 'The corridor fan stops after a few minutes.',
+            'category': 'electrical',
+            'location_id': self.room.pk,
+            'equipment_detail': 'Ceiling fan near the lab entrance',
+        }, key='unlisted-equipment-01')
+        complaint.refresh_from_db()
+        self.assertIsNone(complaint.asset_id)
+        self.assertEqual(complaint.equipment_detail, 'Ceiling fan near the lab entrance')
+        self.assertEqual(summary(complaint)['equipment_detail'], complaint.equipment_detail)
 
     def test_optimistic_locking_stale_revision_conflict(self):
         from operations.services import submit_complaint, apply_action, ApiError

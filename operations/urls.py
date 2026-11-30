@@ -27,6 +27,7 @@ urlpatterns = [
     path('maintenance/occurrences/<int:occurrence_id>/skip', views.maintenance_skip),
     # M4 Sprint D: incident linking
     path('incidents/<int:incident_id>', views.incident_detail),
+    path('incidents/<int:incident_id>/candidates', views.incident_candidates),
     path('incidents/<int:incident_id>/link', views.incident_link),
     # M5: reporting and analytics endpoints
     path('reports/metrics', views.reports_metrics),
