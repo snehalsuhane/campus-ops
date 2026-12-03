@@ -42,3 +42,9 @@ All actions require the current integer revision. PostgreSQL locks the work orde
 ## Limits
 
 Priority rules/deadlines and the 72-hour no-response policy are provisional. Priority decisions use configurable rules. Notifications and escalation are processed through the automation commands; email delivery requires a configured backend. SQLite supports local assessment and sequential acceptance checks; PostgreSQL is the verified concurrency target. Assignment directory names are available to engineers/coordinators/admin for workflow selection, while reporters and technicians receive no directory. Additional institutional identity integration, login throttling, and deployment hardening are later work.
+
+## Android notification feed
+
+`GET /api/mobile/notifications` requires the same session authentication as the web API. An initial request returns `{user_id, cursor, results: []}` to establish the current account's baseline. Subsequent requests include `account_id` and `after`; up to 100 rows are returned in ascending ID order. Only the current account's notifications are visible. A mismatched account resets the baseline, and an invalid cursor returns 400. Reading the feed does not mark notifications read.
+
+Run `python manage.py run_mobile_notifications` for continuous local in-app delivery, or use `scripts/start-mobile.sh`, which starts it alongside the mobile server. The local worker does not send email. Each `Notification` can reference its source outbox event, so retries are idempotent while separate assignments/updates produce separate alerts.

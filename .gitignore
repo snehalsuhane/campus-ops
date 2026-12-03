@@ -27,3 +27,10 @@ playwright-report/
 .idea/
 .vscode/
 *.swp
+
+# Android generated files and signing material
+android/.gradle/
+android/local.properties
+android/**/build/
+*.jks
+*.keystore

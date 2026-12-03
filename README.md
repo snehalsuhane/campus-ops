@@ -131,3 +131,7 @@ data/                      Local database and protected uploads (ignored)
 Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), and the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md).
 
 Period reporting/export, NLP classification, BMS integration, and institutional pilot evaluation are outside the submitted implementation. Scheduled maintenance, shared-incident linking, and recurrence analysis are implemented. CampusOps requires no live or historical sensor data.
+
+## Android app over local Wi-Fi
+
+Install [CampusOps-Android.apk](deliverables/android/CampusOps-Android.apk) on an Android 8.0+ phone. Keep the phone and laptop on the same Wi-Fi, run `bash scripts/start-mobile.sh`, and enter the laptop address in the app's **Server** setting. The laptop provides the application and database; no public hosting is required. See the [Android installation guide](deliverables/android/README.md) for installation, connection troubleshooting, and rebuild instructions.

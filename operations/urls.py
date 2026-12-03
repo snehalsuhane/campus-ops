@@ -11,6 +11,7 @@ urlpatterns = [
     path('attachments/<int:attachment_id>', views.attachment),
     path('dashboard', views.dashboard),
     # M3 Sprint B: notification endpoints
+    path('mobile/notifications', views.mobile_notifications),
     path('notifications', views.notifications),
     path('notifications/unread-count', views.notifications_unread_count),
     path('notifications/<int:notification_id>/read', views.notification_mark_read),

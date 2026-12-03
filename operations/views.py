@@ -262,6 +262,35 @@ def notifications_unread_count(request):
 
 
 @api
+@require_http_methods(['GET'])
+def mobile_notifications(request):
+    """Ordered, account-scoped cursor feed for the native LAN listener.
+
+    The first connection establishes a baseline rather than replaying all
+    historical alerts. Persisted cursors catch up across network outages.
+    """
+    qs = Notification.objects.filter(recipient=request.user)
+    after = request.GET.get('after')
+    account_id = request.GET.get('account_id')
+    if after is None or account_id != str(request.user.pk):
+        latest = qs.order_by('-pk').values_list('pk', flat=True).first() or 0
+        return JsonResponse({'user_id': request.user.pk, 'cursor': latest, 'results': []})
+    try:
+        after = int(after)
+        if after < 0 or after > 2**63 - 1:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise ApiError('Use a non-negative notification cursor.')
+    rows = list(qs.filter(pk__gt=after).order_by('pk')[:100])
+    return JsonResponse({
+        'user_id': request.user.pk,
+        'cursor': rows[-1].pk if rows else after,
+        'results': [{'id': n.pk, 'event_type': n.event_type, 'message': n.message,
+                     'read': n.read, 'complaint_ref': n.complaint_ref} for n in rows],
+    })
+
+
+@api
 @require_http_methods(['POST'])
 def notification_mark_read(request, notification_id):
     """Mark a single notification as read."""

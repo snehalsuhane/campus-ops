@@ -69,19 +69,30 @@ function Login({ onLogin }: { onLogin: (user: Person) => void }) {
   return <div className="login-layout"><section className="login-story"><a className="brand" href="/"><Mark/>Campus<span>Ops</span><small>FACILITY SERVICES</small></a><div className="story-content"><span className="light-pill"><span/> A connected campus starts here</span><h1>Campus care.<br/>Without the<br/><em>loose ends.</em></h1><p>From the first report to the final repair,<br/>bring your people and their work together.</p><div className="campus-illustration" aria-hidden="true"><svg viewBox="0 0 470 190"><g fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M10 170h450M75 170V77l80-40 80 40v93M90 77h130M113 170v-34h25v34M170 170v-34h25v34M100 95h18v18h-18zM150 95h18v18h-18zM198 95h18v18h-18zM155 37V17m0 0h35v18h-35M270 170V100h100v70M287 120h20v20h-20zM333 120h20v20h-20zM392 170v-55M392 142c-42-10-37-51 0-60 37 9 42 50 0 60Z"/><circle cx="51" cy="129" r="20"/><path d="M51 129v41M252 160h-12"/></g></svg></div></div><div className="story-footer"><Icon name="leaf" size={18}/> Less chasing. More caring.</div></section><section className="login-panel"><div className="login-card"><span className="eyebrow">CAMPUS FACILITY SERVICES</span><h2>Welcome to CampusOps.</h2><p className="muted">Sign in with your campus account to access your workspace.</p><form onSubmit={submit}><div className="login-fields"><label>Username<input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required/></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required/></label></div>{error && <div className="error" role="alert">{error}</div>}<button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Enter workspace'}<Icon name="arrow" size={18}/></button></form><p className="login-note"><Icon name="file" size={16}/> Need access? Contact your campus administrator.</p></div></section></div>;
 }
 
+// HTTP over a local Wi-Fi address is not a secure browser context, so
+// randomUUID may be unavailable. getRandomValues still provides secure keys.
+function submissionKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function ComplaintForm({ registry, onClose, onCreated }: { registry: Registry; onClose: () => void; onCreated: (c: Entry) => void }) {
   const [place, setPlace] = useState('');
   const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState(() => submissionKey());
   const lastPayload = useRef('');
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError(''); const form = new FormData(e.currentTarget); if (photo) form.set('photo', photo);
     const fingerprint = [...form.entries()].map(([k, v]) => `${k}:${typeof v === 'string' ? v : `${v.name}:${v.size}:${v.lastModified}`}`).join('|');
-    const submissionKey = lastPayload.current && lastPayload.current !== fingerprint ? crypto.randomUUID() : key;
-    setKey(submissionKey); lastPayload.current = fingerprint; setBusy(true);
-    try { const data = await api<{ complaint: Entry }>('complaints', { method: 'POST', body: form, headers: { 'Idempotency-Key': submissionKey } }); onCreated(data.complaint); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    const requestKey = lastPayload.current && lastPayload.current !== fingerprint ? submissionKey() : key;
+    setKey(requestKey); lastPayload.current = fingerprint; setBusy(true);
+    try { const data = await api<{ complaint: Entry }>('complaints', { method: 'POST', body: form, headers: { 'Idempotency-Key': requestKey } }); onCreated(data.complaint); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Modal title="Let's get it sorted." eyebrow="NEW COMPLAINT" onClose={onClose}><form onSubmit={submit} className="complaint-form"><p className="muted">Tell us what's happening. We'll send it to the responsible team.</p><label>What needs attention?<input name="title" placeholder="e.g. Staircase light is not working" required minLength={5} maxLength={160}/></label><div className="form-row"><label>Location<select aria-label="Location" name="location_id" value={place} onChange={e => setPlace(e.target.value)} required><option value="">Choose a location</option>{registry.locations.filter(l => ['room', 'outdoor'].includes(l.kind)).map(l => <option value={l.id} key={l.id}>{shortLocation(l.full_name)}</option>)}</select></label><label>Service category<select aria-label="Service category" name="category" defaultValue="lighting">{registry.categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label></div><label>Equipment <span className="optional">(optional)</span><select aria-label="Equipment" name="asset_id" key={place} defaultValue=""><option value="">Not sure / no equipment reference</option>{registry.assets.filter(a => String(a.location_id) === place).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label><label>A little more detail<textarea name="description" rows={4} placeholder="When did you notice it? Who is affected? Any details that could help the team?" required minLength={10} maxLength={5000}/></label><label className="safety-checkbox"><input type="checkbox" name="safety_concern" value="true"/><span><strong>There may be a safety concern</strong><small>Flag a reported risk for immediate staff review.</small></span><Icon name="alert" size={21}/></label><label className="upload-box"><Icon name="upload"/><span><strong>{photo ? photo.name : 'Add a photo'}</strong><small>Optional · JPEG or PNG · Up to 5 MB</small></span><input type="file" accept="image/png,image/jpeg" onChange={e => { const file = e.target.files?.[0] || null; if (file && file.size > 5 * 1024 * 1024) { setError('Choose a photo smaller than 5 MB.'); return; } setPhoto(file); }}/></label>{photo && <button type="button" className="text-button" onClick={() => setPhoto(null)}>Remove photo</button>}{error && <div className="error" role="alert">{error}</div>}<div className="modal-footer"><span className="muted">Every report gets a tracking number.</span><button className="button primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit complaint'}<Icon name="arrow" size={17}/></button></div></form></Modal>;
 }
@@ -407,6 +418,20 @@ function App() {
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { if (!user) return; let active = true; setError(''); Promise.all([api<Registry>('registry'), api<Dashboard>('dashboard')]).then(([r, d]) => { if (active) { setRegistry(r); setDashboard(d); } }).catch(e => { if (active) setError(e.message); }); return () => { active = false; }; }, [user, refresh]);
   useEffect(() => { if (!user) return; let active = true; setLoading(true); const params = new URLSearchParams({ q: search, state, priority, category, page: String(currentPage) }); if (page === 'work') params.set('assigned', 'me'); api<{ results: Entry[]; count: number; pages: number }>(`complaints?${params}`).then(d => { if (active) { setList(d.results); setTotal(d.count); setPages(d.pages); } }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [user, page, search, state, priority, category, currentPage, refresh]);
+  useEffect(() => {
+    if (!user) return;
+    const reference = new URLSearchParams(window.location.search).get('complaint');
+    if (!reference) return;
+    let active = true;
+    api<{ results: Entry[] }>(`complaints?q=${encodeURIComponent(reference)}`).then(data => {
+      if (!active) return;
+      const entry = data.results.find(item => item.reference === reference);
+      if (entry) setSelected(entry);
+      else setError('This complaint is no longer available in your workspace.');
+      window.history.replaceState({}, '', window.location.pathname);
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [user]);
   // Poll notification unread count every 60s.
   useEffect(() => { if (!user) return; const fetchCount = () => api<{ unread_count: number }>('notifications/unread-count').then(d => setUnreadCount(d.unread_count)).catch(() => {}); fetchCount(); const interval = window.setInterval(fetchCount, 60000); return () => clearInterval(interval); }, [user]);
   const fetchNotifications = () => api<{ results: InAppNotification[] }>('notifications').then(d => setNotifications(d.results)).catch(() => {});

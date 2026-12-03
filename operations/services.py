@@ -220,7 +220,11 @@ def queue_notification(work_order, event_type, recipient, channel, payload=None,
     payload.setdefault('complaint_ref', complaint_ref)
     payload.setdefault('event_type', event_type)
 
-    event_key = _make_event_key(work_order.pk, event_type, recipient.pk, channel)
+    # Different revisions/escalation levels are distinct events. Retries of
+    # the same action retain the same key.
+    event_id = str(payload.get('event_id', f'revision:{work_order.revision}'))
+    event_suffix = hashlib.sha256(event_id.encode()).hexdigest()[:16]
+    event_key = _make_event_key(work_order.pk, event_type, recipient.pk, channel) + ':' + event_suffix
     NotificationOutbox.objects.get_or_create(
         event_key=event_key,
         defaults={
@@ -330,7 +334,7 @@ def submit_complaint(user, data, key, photo=None):
             # Sprint B: queue assignment notification for the owner.
             _queue_event_for_recipients(
                 order, 'WORK_ORDER_ASSIGNED', [owner], ['inapp', 'email'],
-                payload={'title': title, 'reference': complaint.reference},
+                payload={'title': title, 'reference': complaint.reference, 'event_id': 'submitted'},
                 complaint_ref=complaint.reference,
                 is_critical=(priority == 'critical'),
             )
@@ -344,7 +348,7 @@ def submit_complaint(user, data, key, photo=None):
             if coordinators:
                 _queue_event_for_recipients(
                     order, 'CRITICAL_ALERT', coordinators, ['inapp', 'email'],
-                    payload={'title': title, 'reference': complaint.reference},
+                    payload={'title': title, 'reference': complaint.reference, 'event_id': 'submitted'},
                     complaint_ref=complaint.reference,
                     is_critical=True,
                 )
@@ -516,6 +520,21 @@ def apply_action(user, complaint, data):
                     )
             else:
                 raise ApiError('Unknown task action.')
+        if action in ['acknowledge', 'start', 'wait', 'note', 'assign'] and not internal and complaint.reporter_id != user.pk:
+            _queue_event_for_recipients(
+                order, 'WORK_ORDER_UPDATED', [complaint.reporter], ['inapp'],
+                payload={'title': complaint.title}, complaint_ref=complaint.reference,
+            )
+        if action == 'verify' and order.assignee_id and order.assignee_id != user.pk:
+            _queue_event_for_recipients(
+                order, 'REPAIR_VERIFIED', [order.assignee], ['inapp'],
+                complaint_ref=complaint.reference,
+            )
+        if action == 'note' and internal and order.assignee_id and order.assignee_id != user.pk:
+            _queue_event_for_recipients(
+                order, 'STAFF_NOTE_ADDED', [order.assignee], ['inapp'],
+                complaint_ref=complaint.reference,
+            )
         # The compare-and-swap also protects stale writes on the local SQLite prototype.
         changed = WorkOrder.objects.filter(pk=order.pk, revision=revision).update(
             assignee=order.assignee, state=order.state, acknowledged_at=order.acknowledged_at,

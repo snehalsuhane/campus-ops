@@ -222,7 +222,7 @@ class NotificationOutbox(models.Model):
     """
     CHANNELS = [('inapp', 'In-app'), ('email', 'Email')]
     # event_key enforces idempotency: same event cannot be queued twice.
-    # Key format: "{work_order_id}:{event_type}:{recipient_id}:{channel}"
+    # Key format includes work order, event type, recipient, channel, and event identity.
     event_key = models.CharField(max_length=250, unique=True)
     event_type = models.CharField(max_length=60)
     work_order = models.ForeignKey(WorkOrder, null=True, blank=True, on_delete=models.SET_NULL,
@@ -249,6 +249,8 @@ class NotificationOutbox(models.Model):
 
 class Notification(models.Model):
     """In-app notification written by the outbox processor (never directly by workflow code)."""
+    source_outbox = models.OneToOneField('NotificationOutbox', null=True, blank=True,
+                                        on_delete=models.SET_NULL, related_name='notification')
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                                   related_name='notifications')
     event_type = models.CharField(max_length=60)
