@@ -1,4 +1,5 @@
 import os
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
@@ -15,11 +16,14 @@ INSTALLED_APPS = [
     'automation',
 ]
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware', 'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware', 'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware', 'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+if find_spec('whitenoise'):
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 ROOT_URLCONF = 'campusops.urls'
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'DIRS': [],
               'APP_DIRS': True, 'OPTIONS': {'context_processors': [
@@ -32,6 +36,13 @@ if os.environ.get('DATABASE_URL'):
     DATABASES['default'] = {'ENGINE': 'django.db.backends.postgresql', 'NAME': unquote(url.path.lstrip('/')),
                             'USER': unquote(url.username or ''), 'PASSWORD': unquote(url.password or ''),
                             'HOST': url.hostname or '', 'PORT': url.port or 5432}
+elif os.environ.get('CAMPUSOPS_DB_HOST'):
+    DATABASES['default'] = {'ENGINE': 'django.db.backends.postgresql',
+                            'NAME': os.environ.get('CAMPUSOPS_DB_NAME', 'campusops'),
+                            'USER': os.environ.get('CAMPUSOPS_DB_USER', 'campusops'),
+                            'PASSWORD': os.environ['CAMPUSOPS_DB_PASSWORD'],
+                            'HOST': os.environ['CAMPUSOPS_DB_HOST'],
+                            'PORT': os.environ.get('CAMPUSOPS_DB_PORT', '5432')}
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
@@ -44,17 +55,26 @@ USE_TZ = True
 STATIC_URL = '/assets/'
 STATICFILES_DIRS = [BASE_DIR / 'frontend' / 'dist' / 'assets'] if (BASE_DIR / 'frontend' / 'dist' / 'assets').exists() else []
 STATIC_ROOT = BASE_DIR / 'data' / 'static'
+if find_spec('whitenoise'):
+    STORAGES = {
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+    }
 MEDIA_ROOT = BASE_DIR / 'data' / 'uploads'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SECURE = os.environ.get('DJANGO_SECURE_COOKIES', '0' if DEBUG else '1') == '1'
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_TRUSTED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'] if DEBUG else []
 DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
+SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_HSTS_SECONDS', '0'))
+SECURE_SSL_REDIRECT = os.environ.get('DJANGO_SSL_REDIRECT', '0') == '1'
+if os.environ.get('DJANGO_BEHIND_HTTPS_PROXY') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # ---------------------------------------------------------------------------
 # Sprint C: Email configuration

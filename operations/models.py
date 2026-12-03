@@ -44,6 +44,7 @@ class Location(models.Model):
     name = models.CharField(max_length=120)
     kind = models.CharField(max_length=20, choices=[('campus', 'Campus'), ('building', 'Building'), ('floor', 'Floor'), ('room', 'Room'), ('outdoor', 'Outdoor')])
     parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='children')
+    is_active = models.BooleanField(default=True)
 
     @property
     def full_name(self):
@@ -112,7 +113,9 @@ class Complaint(models.Model):
     title = models.CharField(max_length=160)
     description = models.TextField()
     location = models.ForeignKey(Location, on_delete=models.PROTECT)
+    location_detail = models.CharField(max_length=240, blank=True)
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.PROTECT)
+    equipment_detail = models.CharField(max_length=240, blank=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
     safety_concern = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -482,7 +485,7 @@ class MaintenanceFinding(models.Model):
         ('critical', 'Critical — repair immediately'),
     ]
     checklist_result = models.ForeignKey(ChecklistResult, on_delete=models.PROTECT,
-                                         related_name='maintenance_findings')
+                                         related_name='finding_records')
     description = models.TextField()
     severity = models.CharField(max_length=20, choices=SEVERITIES)
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.SET_NULL,
@@ -540,4 +543,44 @@ class IncidentLink(models.Model):
 
     def __str__(self):
         return f'Incident {self.merged_id} → canonical {self.canonical_id} by {self.linked_by}'
+
+
+# ---------------------------------------------------------------------------
+# M5: Asynchronous report generation and data exports
+# ---------------------------------------------------------------------------
+
+class ReportRun(models.Model):
+    """An asynchronous period report or ledger export request."""
+    REPORT_TYPES = [
+        ('weekly_operational', 'Weekly Operational Summary'),
+        ('monthly_service', 'Monthly SLA & Service Trends'),
+        ('raw_complaints', 'Complaints & Incidents Ledger'),
+        ('maintenance_compliance', 'Preventive Maintenance Ledger'),
+    ]
+    FORMATS = [('csv', 'CSV (.csv)'), ('json', 'JSON (.json)')]
+    STATUSES = [
+        ('pending', 'Pending'),
+        ('processing', 'Processing'),
+        ('completed', 'Completed'),
+        ('failed', 'Failed'),
+    ]
+
+    report_type = models.CharField(max_length=40, choices=REPORT_TYPES)
+    export_format = models.CharField(max_length=10, choices=FORMATS, default='csv')
+    status = models.CharField(max_length=20, choices=STATUSES, default='pending')
+    parameters = models.JSONField(default=dict, blank=True)
+    file_path = models.CharField(max_length=500, blank=True, null=True)
+    file_size_bytes = models.PositiveIntegerField(default=0)
+    row_count = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True, null=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                    related_name='report_runs')
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.get_report_type_display()} [{self.export_format.upper()}] - {self.status}'
 

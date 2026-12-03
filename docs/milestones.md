@@ -12,7 +12,7 @@ This is an implementation checklist, not a claim of institutional policy approva
 - [x] Protected photo access and portable setup instructions for an activated Python environment.
 - [x] Initial process/state/permission contracts, with provisional policies explicitly identified.
 
-Evidence: `manage.py check`; `makemigrations --check`; fresh SQLite/PostgreSQL migrations; scope/CSRF/photo tests; seed-repeatability test; compiled frontend; browser role/registry check. A development Docker configuration is supplied but was not launched here.
+Evidence: Django and migration checks, backend tests, and frontend build passed locally on 30 November 2026. The fresh PostgreSQL migration and browser checks listed in the earlier milestone record were not rerun in this review. A development Docker configuration is supplied but was not launched in this review.
 
 ## M2 — Complaint journey: implemented
 
@@ -55,6 +55,39 @@ Evidence: priority override recorded as immutable `PriorityDecision` row with ru
 
 Evidence: checked-in migration `0003_m4_foundation.py`; atomic transactions for occurrences, checklist results, findings, and merges; circular merge detection; strict deadline and priority reconciliation; TypeScript and Vite build passes with zero errors.
 
+## M5 — Reconciled period metrics, management analytics, exports, and test suite: implemented
+
+- [x] Strict mathematical period metrics engine (`calculate_period_metrics` in `operations/services.py`) with explicit denominators for SLA compliance, medians, and deduplication ratio.
+- [x] Asynchronous export ledger model (`ReportRun`) supporting CSV and JSON formats with secure file generation in `data/exports/`.
+- [x] Automated report generation management command `generate_period_report` with role permission enforcement.
+- [x] REST API reporting endpoints (`/api/reports/metrics`, `/api/reports/runs`, `/api/reports/runs/<id>/download`) restricted to authorized staff.
+- [x] Interactive "Reports & Analytics" management dashboard in React UI with period presets (7d, 30d, 90d, custom), location/category filters, KPI summary cards, and export download ledger.
+- [x] Comprehensive workflow unit test suite covering M3 triage/escalation and M4 maintenance occurrence generation, checklist immutability, and incident linking.
+
+Evidence: checked-in migration `0004_m5_reports.py`; 69 backend tests run on 30 November 2026, with 2 PostgreSQL-only tests skipped under SQLite; TypeScript check and Vite build passed.
+
+## Stage 6 — Incident-aware complaint intelligence and NLP evaluation: implemented
+
+- [x] Incident-aware dataset splitting (`incident_aware_split` in `operations/classifier.py`) guaranteeing zero train-test leakage for merged/duplicate complaints.
+- [x] Pure-Python TF-IDF vectorizer and Centroid / Softmax linear text classifier (`TextClassifier`).
+- [x] Deterministic M3 explainable rule baseline (`RuleBaselineClassifier`).
+- [x] Evaluation-only hybrid triage gate (`HybridTriageGate`) with deterministic safety keyword overrides and confidence gating ($\tau = 0.80$). Live complaint intake currently uses the rule-based policy; no AI suggestion is shown in the UI.
+- [x] Evaluation management command `python manage.py evaluate_nlp` producing comparative Macro-F1, Critical Recall, and confusion matrix reports.
+
+Evidence: the 5 `Sprint5ENLPTests` are included in the 30 November 2026 backend run. The `evaluate_nlp` command was not rerun in this review; its default evaluation includes curated example complaints, so its metrics are not campus pilot results.
+
+## M6 — Pilot hardening and evaluation: implementation in progress
+
+- [x] Concurrency and restart outage resilience test suite (`HardeningAndResilienceTests` in `operations/tests.py`) covering idempotent intake deduplication, optimistic locking (HTTP 409 revision conflicts), worker crash & restart escalation event uniqueness, maintenance occurrence uniqueness, and cross-scope technician isolation (`Q01`).
+- [x] Containerized staging environment specification (`deploy/docker-compose.staging.yml`) featuring isolated PostgreSQL 16 database, Django Gunicorn web service, automated background worker, persistent media/backup volumes, and healthchecks (`Q02`).
+- [x] Coordinated database and filesystem backup/restore tooling (`scripts/backup.sh`, `scripts/restore.sh`) with SHA256 checksum integrity verification and automated verification test script (`scripts/verify_backup_restore.py`) (`Q02`).
+- [x] Comprehensive deployment, operation, and disaster recovery runbooks (`docs/staging-and-runbook.md`) documenting migration runbooks, secret rotation, RTO/RPO targets, and dead-letter queue remediation (`Q02`).
+- [ ] Structured 5-role supervised usability study. The protocol is in `docs/pilot-and-usability-study.md`; source participant records and SUS responses are not present.
+- [x] Implemented workflow blocker resolutions: timezone boundary alignment, optimistic locking user feedback, touch-target ergonomics, and safety override justification transparency (`U02`).
+- [x] End-to-end demonstration guide and BTP (Bachelor Thesis Project) final evaluation compliance report (`docs/final-release-and-btp-evaluation.md`) covering all 10 prototype requirement dimensions (`D01`).
+
+Evidence status: automated backend and frontend checks pass locally. Container startup, supervised usability, and recovery must be verified in the target environment before claiming a finished pilot.
+
 ## Scope boundaries
 
-The submitted implementation covers M1–M4. Period metrics and exports, NLP classification, institutional hosting and restore validation, and real-user pilot evaluation are outside this implementation. Automated backend tests and browser acceptance tools are included; current check results are recorded in [verification.md](verification.md).
+Institutional hosting, target-environment recovery validation, and real-user pilot evaluation remain pending. Current and historical check results are recorded in [verification.md](verification.md).

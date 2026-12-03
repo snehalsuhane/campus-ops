@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -110,7 +111,9 @@ class MobileNotificationTests(TestCase):
 
     def test_local_worker_does_not_send_email_and_retries_do_not_duplicate(self):
         self.complaint()
-        call_command('run_mobile_notifications', once=True, stdout=io.StringIO())
+        # TestCase owns this transaction; the standalone worker normally owns its connection.
+        with patch('automation.management.commands.run_mobile_notifications.close_old_connections'):
+            call_command('run_mobile_notifications', once=True, stdout=io.StringIO())
         self.assertTrue(NotificationOutbox.objects.filter(channel='email', status='pending').exists())
         item = NotificationOutbox.objects.get(channel='inapp', event_type='WORK_ORDER_ASSIGNED')
         original = Notification.objects.get(source_outbox=item)

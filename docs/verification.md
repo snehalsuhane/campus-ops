@@ -1,5 +1,20 @@
 # CampusOps verification record
 
+## PR #3 merge verification — 3 December 2026
+
+Merged original-repository main `eeedd852` into fork main `0fff148`, retaining both histories. The shared ancestor is `ec105f3`: upstream changes run through 30 November and the fork's submission/Android changes are dated 3 December. Conflicts were resolved by combining the features rather than selecting a branch wholesale.
+
+- Retained upstream reporting/analytics, NLP evaluation, campus intake catalog, staging worker, and backup/restore tooling, alongside the fork's submission UI, About page, LAN-compatible submission keys, Android client, and account-scoped notification feed.
+- Retained this verification history despite upstream's deletion. Updated current scope descriptions to include M5 and Stage 6.
+- Both historical `0004` migrations renamed the same work-order index. Their shared compatibility operation performs that rename once; merge migration `0007_merge_fork_and_upstream` joins both paths and explicitly reconciles the checklist reverse accessor. Existing migration names and both branches' added fields are retained.
+- Added upgrade regression tests starting from each branch's migration leaf. Existing complaints, work-order revisions, location/equipment details, report parameters, and notification source identity survive. Fresh installation also passes.
+- Full SQLite run: 80 tests, 78 passed and 2 PostgreSQL-only checks skipped. Full PostgreSQL 15.19 run: all 80 passed, including simultaneous requests and both migration upgrade paths. PostgreSQL 16 remains the staging/CI target.
+- Django system check and migration-drift check passed. TypeScript validation and Vite production build passed.
+- Deployment smoke passed for SPA routes, session endpoint, and collected static assets. The deployment check retains the existing optional HSTS subdomain/preload warnings; container launch was not exercised.
+- Chromium acceptance passed using an isolated temporary database: submission, coordinator assignment, engineer progress/private notes, repair, reporter verification/reopening, technician handover, administrator registry, About page, Reports & Analytics, staff queues, and 390px mobile layout. The locally installed Chromium executable was selected explicitly because the cached browser revision differs from Playwright's default lookup.
+- Corrected a browser assertion to target the priority explanation instead of also matching the audit timeline. Mocked standalone worker connection cleanup only in its transaction-wrapped test so PostgreSQL test transactions stay open.
+- Every tracked file from both parents remains present. Android sources, APKs, and upstream demo deliverables match their respective parent blobs exactly. Application database and uploads were not migrated or replaced; browser and PostgreSQL verification used temporary databases.
+
 ## Submission checks — 3 December 2026
 
 - Django system check: passed after resolving a conflicting maintenance-finding reverse accessor.

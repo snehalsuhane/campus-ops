@@ -1,19 +1,23 @@
 """Permission and workflow rules shared by all API entry points."""
+import csv
 import hashlib
 import io
 import json
+import os
 import uuid
-from datetime import timedelta
+import statistics
+from datetime import date, datetime, time, timedelta
 from PIL import Image, UnidentifiedImageError
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 from .models import (
     ActionLog, Asset, Attachment, CATEGORIES, Complaint, DeliveryAttempt,
-    EscalationEvent, Incident, Location, Notification, NotificationOutbox,
-    PriorityDecision, ResponsibilityMapping, WorkOrder,
+    EscalationEvent, Incident, Location, MaintenanceOccurrence, Notification,
+    NotificationOutbox, PriorityDecision, ReportRun, ResponsibilityMapping, WorkOrder,
 )
 
 
@@ -99,7 +103,9 @@ def summary(complaint):
         'description': complaint.description,
         'category': complaint.category,
         'location': {'id': complaint.location_id, 'name': complaint.location.full_name},
+        'location_detail': complaint.location_detail,
         'asset': {'id': complaint.asset_id, 'name': complaint.asset.name, 'code': complaint.asset.code} if complaint.asset else None,
+        'equipment_detail': complaint.equipment_detail,
         'priority': order.priority,
         'priority_reason': order.priority_reason,
         'state': order.state,
@@ -160,21 +166,18 @@ def decide_priority(title, description, safety, category, now):
 
 
 def find_owner(location, category):
-    for loc_id in ancestors(location):
-        mapping = ResponsibilityMapping.objects.filter(location_id=loc_id, category=category).select_related('owner').first()
-        if mapping and mapping.owner.is_active and has_scope(mapping.owner, location, category):
-            return mapping.owner
-    return None
+    mapping = find_responsibility(location, category)
+    return mapping.owner if mapping else None
 
 
 def find_responsibility(location, category):
-    """Return the full ResponsibilityMapping (owner + backup + escalation_contact) or None."""
-    for loc_id in ancestors(location):
-        mapping = ResponsibilityMapping.objects.filter(
-            location_id=loc_id, category=category
-        ).select_related('owner', 'backup', 'escalation_contact').first()
-        if mapping and mapping.owner.is_active and has_scope(mapping.owner, location, category):
-            return mapping
+    """Route by category when it has one unambiguous, eligible owner."""
+    mappings = list(ResponsibilityMapping.objects.filter(category=category).select_related(
+        'owner', 'backup', 'escalation_contact'
+    ))
+    eligible = [m for m in mappings if m.owner.is_active and has_scope(m.owner, location, category)]
+    if len({m.owner_id for m in eligible}) == 1 and eligible:
+        return eligible[0]
     return None
 
 
@@ -278,10 +281,23 @@ def submit_complaint(user, data, key, photo=None):
         raise ApiError('Select a valid location and equipment reference.')
     if asset and asset.location_id != location.pk:
         raise ApiError('The selected equipment belongs to a different location.')
+    if location.kind == 'campus' or not location.is_active or (location.parent_id and not location.parent.is_active):
+        raise ApiError('Select a current campus location.')
+    location_detail = data.get('location_detail', '')
+    if not isinstance(location_detail, str) or len(location_detail.strip()) > 240:
+        raise ApiError('Enter a location detail under 240 characters.')
+    location_detail = location_detail.strip()
+    equipment_detail = data.get('equipment_detail', '')
+    if not isinstance(equipment_detail, str) or len(equipment_detail.strip()) > 240:
+        raise ApiError('Describe equipment in 240 characters or fewer.')
+    equipment_detail = equipment_detail.strip()
+    if location.kind in ['building', 'outdoor'] and not location_detail:
+        raise ApiError('Enter the room, area, road, or nearby landmark.')
     safety = data.get('safety_concern') in [True, 'true', '1']
     prepared = prepare_photo(photo)
     payload = {'title': title, 'description': description, 'category': category, 'location': location.pk,
-               'asset': asset.pk if asset else None, 'safety': safety,
+               'location_detail': location_detail,
+               'asset': asset.pk if asset else None, 'equipment_detail': equipment_detail, 'safety': safety,
                'photo': hashlib.sha256(prepared).hexdigest() if prepared else None}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     # Per-user locking serialises concurrent retry requests on PostgreSQL.
@@ -300,7 +316,8 @@ def submit_complaint(user, data, key, photo=None):
         complaint = Complaint.objects.create(
             reference=f'COP-{now:%y}-{uuid.uuid4().hex[:6].upper()}',
             reporter=user, incident=incident, title=title, description=description,
-            location=location, asset=asset, category=category, safety_concern=safety,
+            location=location, location_detail=location_detail, asset=asset, equipment_detail=equipment_detail,
+            category=category, safety_concern=safety,
             idempotency_key=key, payload_hash=digest,
         )
         hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[priority]
@@ -308,6 +325,7 @@ def submit_complaint(user, data, key, photo=None):
             incident=incident,
             assignee=owner,
             source='complaint',
+            asset=asset,
             state='assigned' if owner else 'submitted',
             acknowledgement_due=now + timedelta(hours=hours[0]),
             resolution_due=now + timedelta(hours=hours[1]),
@@ -1109,3 +1127,431 @@ def link_incidents(actor, canonical_incident_id, merge_incident_id, reason):
         'priority_before': priority_before,
         'priority_after': new_priority,
     }
+
+
+# ---------------------------------------------------------------------------
+# M5: Management analytics and reconciled period metrics
+# ---------------------------------------------------------------------------
+
+def descendants_and_self(location_id):
+    """Returns a set of location IDs including location_id and all its descendants."""
+    if not location_id:
+        return set()
+    result = {int(location_id)}
+    frontier = [int(location_id)]
+    while frontier:
+        children = list(Location.objects.filter(parent_id__in=frontier).values_list('id', flat=True))
+        new_children = [c for c in children if c not in result]
+        result.update(new_children)
+        frontier = new_children
+    return result
+
+
+def calculate_period_metrics(user, start_date=None, end_date=None, location_id=None, category=None):
+    """
+    Computes role-scoped, reconciled operational metrics for a given date window.
+    Strictly enforces location and category permissions via visible_complaints(user).
+    """
+    today = timezone.localdate()
+
+    def _parse_d(val, default):
+        if not val:
+            return default
+        if isinstance(val, datetime):
+            return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+        if isinstance(val, date):
+            return val
+        if isinstance(val, str):
+            try:
+                return date.fromisoformat(val[:10])
+            except (ValueError, TypeError):
+                return default
+        return default
+
+    end_d = _parse_d(end_date, today)
+    start_d = _parse_d(start_date, end_d - timedelta(days=30))
+    if start_d > end_d:
+        start_d, end_d = end_d, start_d
+
+    start_dt = timezone.make_aware(datetime.combine(start_d, time.min))
+    end_dt = timezone.make_aware(datetime.combine(end_d, time.max))
+
+    # Base complaints filtered by user's staff scope and period
+    base_complaints = visible_complaints(user).filter(created_at__range=(start_dt, end_dt))
+    if location_id:
+        loc_ids = descendants_and_self(location_id)
+        base_complaints = base_complaints.filter(location_id__in=loc_ids)
+    if category:
+        base_complaints = base_complaints.filter(category=category)
+
+    total_complaints = base_complaints.count()
+
+    # Reconciled canonical incidents (handling merged duplicates)
+    canonical_incident_ids = set()
+    for c in base_complaints.select_related('incident'):
+        canonical_id = c.incident.canonical_id or c.incident_id
+        canonical_incident_ids.add(canonical_id)
+    total_incidents = len(canonical_incident_ids)
+
+    # Scoped work orders corresponding to these incidents
+    work_orders = list(WorkOrder.objects.filter(incident_id__in=canonical_incident_ids).select_related('incident'))
+
+    # Compute response and resolution time medians
+    ack_hours = []
+    res_hours = []
+    sla_eligible = 0
+    sla_compliant = 0
+
+    for wo in work_orders:
+        created_time = wo.incident.created_at
+        if wo.acknowledged_at and created_time:
+            dur = (wo.acknowledged_at - created_time).total_seconds() / 3600.0
+            if dur >= 0:
+                ack_hours.append(dur)
+
+        if wo.resolved_at and created_time:
+            dur = (wo.resolved_at - created_time).total_seconds() / 3600.0
+            if dur >= 0:
+                res_hours.append(dur)
+            sla_eligible += 1
+            if wo.resolution_due and wo.resolved_at <= wo.resolution_due:
+                sla_compliant += 1
+        elif wo.resolution_due and wo.resolution_due < end_dt and wo.state not in ['resolved', 'closed', 'merged']:
+            # Overdue open orders count against SLA compliance denominator
+            sla_eligible += 1
+
+    median_ack = round(statistics.median(ack_hours), 2) if ack_hours else None
+    median_res = round(statistics.median(res_hours), 2) if res_hours else None
+    sla_rate = round((sla_compliant / sla_eligible) * 100, 1) if sla_eligible > 0 else 100.0
+
+    # Reopen metrics
+    wo_ids = [wo.id for wo in work_orders]
+    reopened_count = ActionLog.objects.filter(
+        work_order_id__in=wo_ids, action='reopen'
+    ).values('work_order_id').distinct().count()
+
+    # Maintenance metrics in the same period and scope
+    maint_qs = MaintenanceOccurrence.objects.filter(due_date__range=(start_d, end_d))
+    if category:
+        maint_qs = maint_qs.filter(schedule__category=category)
+    if location_id:
+        maint_loc_ids = descendants_and_self(location_id)
+        maint_qs = maint_qs.filter(
+            Q(schedule__location_id__in=maint_loc_ids) | Q(schedule__asset__location_id__in=maint_loc_ids)
+        )
+
+    maint_due = maint_qs.count()
+    maint_completed = maint_qs.filter(status='completed').count()
+    maint_rate = round((maint_completed / maint_due) * 100, 1) if maint_due > 0 else 100.0
+
+    # Breakdowns
+    cat_counts = list(base_complaints.values('category').annotate(count=Count('id')).order_by('-count'))
+    state_counts = {}
+    priority_counts = {'critical': 0, 'urgent': 0, 'normal': 0}
+    for wo in work_orders:
+        state_counts[wo.state] = state_counts.get(wo.state, 0) + 1
+        p = wo.priority
+        priority_counts[p] = priority_counts.get(p, 0) + 1
+
+    return {
+        'period': {'start': start_d.isoformat(), 'end': end_d.isoformat()},
+        'volume': {
+            'total_complaints': total_complaints,
+            'total_incidents': total_incidents,
+            'deduplication_ratio': round(total_complaints / max(1, total_incidents), 2),
+            'reopened_count': reopened_count,
+            'reopened_rate': round((reopened_count / max(1, len(res_hours))) * 100, 1) if res_hours else 0.0,
+        },
+        'service_levels': {
+            'median_acknowledgement_hours': median_ack,
+            'median_resolution_hours': median_res,
+            'sla_compliance_rate': sla_rate,
+            'sla_eligible_count': sla_eligible,
+            'sla_compliant_count': sla_compliant,
+        },
+        'maintenance': {
+            'due_count': maint_due,
+            'completed_count': maint_completed,
+            'compliance_rate': maint_rate,
+        },
+        'breakdowns': {
+            'by_category': cat_counts,
+            'by_state': [{'state': k, 'count': v} for k, v in sorted(state_counts.items())],
+            'by_priority': [{'priority': k, 'count': v} for k, v in priority_counts.items()],
+        }
+    }
+
+
+def _report_run_dict(run):
+    return {
+        'id': run.pk,
+        'report_type': run.report_type,
+        'report_type_display': run.get_report_type_display(),
+        'export_format': run.export_format,
+        'status': run.status,
+        'parameters': run.parameters,
+        'file_size_bytes': run.file_size_bytes,
+        'row_count': run.row_count,
+        'error_message': run.error_message,
+        'requested_by': person(run.requested_by),
+        'created_at': run.created_at.isoformat() if run.created_at else None,
+        'completed_at': run.completed_at.isoformat() if run.completed_at else None,
+        'has_file': bool(run.file_path and os.path.exists(run.file_path)),
+    }
+
+
+def create_report_run(user, report_type, export_format='csv', parameters=None):
+    """
+    Creates a pending report run. Only staff roles (engineer, coordinator, admin) may create reports.
+    """
+    if role(user) == 'reporter':
+        raise ApiError('Reporters are not authorized to create management reports.', 403)
+
+    valid_types = dict(ReportRun.REPORT_TYPES)
+    if report_type not in valid_types:
+        raise ApiError(f'Invalid report type. Must be one of: {", ".join(valid_types.keys())}')
+
+    export_format = (export_format or 'csv').lower()
+    if export_format not in ['csv', 'json']:
+        raise ApiError('Export format must be "csv" or "json".')
+
+    params = parameters or {}
+    if not isinstance(params, dict):
+        raise ApiError('Parameters must be a JSON dictionary.')
+
+    run = ReportRun.objects.create(
+        report_type=report_type,
+        export_format=export_format,
+        parameters=params,
+        status='pending',
+        requested_by=user,
+    )
+    return run
+
+
+def execute_report_run(report_run_id):
+    """
+    Executes a ReportRun, generating either CSV or JSON file in data/exports/,
+    updating row count, file size, completed_at, and status.
+    """
+    run = ReportRun.objects.select_related('requested_by').get(pk=report_run_id)
+    run.status = 'processing'
+    run.save(update_fields=['status'])
+
+    try:
+        export_dir = os.path.join(settings.BASE_DIR, 'data', 'exports')
+        os.makedirs(export_dir, exist_ok=True)
+        filename = f'report_{run.id}_{run.report_type}_{timezone.now().strftime("%Y%m%d_%H%M%S")}.{run.export_format}'
+        filepath = os.path.join(export_dir, filename)
+
+        params = run.parameters or {}
+        user = run.requested_by
+
+        if run.report_type in ('weekly_operational', 'monthly_service'):
+            metrics = calculate_period_metrics(
+                user,
+                start_date=params.get('start_date'),
+                end_date=params.get('end_date'),
+                location_id=params.get('location_id'),
+                category=params.get('category'),
+            )
+            if run.export_format == 'json':
+                with open(filepath, 'w', encoding='utf-8') as f:
+                    json.dump(metrics, f, indent=2)
+                row_count = 1
+            else:
+                with open(filepath, 'w', newline='', encoding='utf-8') as f:
+                    w = csv.writer(f)
+                    w.writerow(['Section', 'Metric', 'Value'])
+                    w.writerow(['Period', 'Start Date', metrics['period']['start']])
+                    w.writerow(['Period', 'End Date', metrics['period']['end']])
+                    w.writerow(['Volume', 'Total Complaints', metrics['volume']['total_complaints']])
+                    w.writerow(['Volume', 'Total Canonical Incidents', metrics['volume']['total_incidents']])
+                    w.writerow(['Volume', 'Deduplication Ratio', metrics['volume']['deduplication_ratio']])
+                    w.writerow(['Volume', 'Reopened Work Orders', metrics['volume']['reopened_count']])
+                    w.writerow(['Volume', 'Reopen Rate (%)', metrics['volume']['reopened_rate']])
+                    w.writerow(['Service Level', 'Median Acknowledgement (hours)', metrics['service_levels']['median_acknowledgement_hours'] or 'N/A'])
+                    w.writerow(['Service Level', 'Median Resolution (hours)', metrics['service_levels']['median_resolution_hours'] or 'N/A'])
+                    w.writerow(['Service Level', 'SLA Compliance Rate (%)', metrics['service_levels']['sla_compliance_rate']])
+                    w.writerow(['Service Level', 'SLA Eligible Work Orders', metrics['service_levels']['sla_eligible_count']])
+                    w.writerow(['Service Level', 'SLA Compliant Work Orders', metrics['service_levels']['sla_compliant_count']])
+                    w.writerow(['Maintenance', 'Maintenance Due Occurrences', metrics['maintenance']['due_count']])
+                    w.writerow(['Maintenance', 'Maintenance Completed Occurrences', metrics['maintenance']['completed_count']])
+                    w.writerow(['Maintenance', 'Maintenance Compliance Rate (%)', metrics['maintenance']['compliance_rate']])
+                    for cat in metrics['breakdowns']['by_category']:
+                        w.writerow(['Category Breakdown', cat['category'], cat['count']])
+                    for st in metrics['breakdowns']['by_state']:
+                        w.writerow(['State Breakdown', st['state'], st['count']])
+                    for pr in metrics['breakdowns']['by_priority']:
+                        w.writerow(['Priority Breakdown', pr['priority'], pr['count']])
+                row_count = 15 + len(metrics['breakdowns']['by_category']) + len(metrics['breakdowns']['by_state']) + len(metrics['breakdowns']['by_priority'])
+
+        elif run.report_type == 'raw_complaints':
+            complaints = visible_complaints(user)
+            start_date = params.get('start_date')
+            end_date = params.get('end_date')
+            if start_date or end_date:
+                today = timezone.localdate()
+                def _parse_d(val, default):
+                    if not val: return default
+                    if isinstance(val, datetime): return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+                    if isinstance(val, date): return val
+                    try: return date.fromisoformat(str(val)[:10])
+                    except: return default
+                end_d = _parse_d(end_date, today)
+                start_d = _parse_d(start_date, end_d - timedelta(days=30))
+                start_dt = timezone.make_aware(datetime.combine(start_d, time.min))
+                end_dt = timezone.make_aware(datetime.combine(end_d, time.max))
+                complaints = complaints.filter(created_at__range=(start_dt, end_dt))
+
+            if params.get('location_id'):
+                loc_ids = descendants_and_self(params['location_id'])
+                complaints = complaints.filter(location_id__in=loc_ids)
+            if params.get('category'):
+                complaints = complaints.filter(category=params['category'])
+
+            complaints = complaints.select_related('location', 'reporter', 'incident__work_order__assignee', 'asset')
+
+            if run.export_format == 'json':
+                records = []
+                for c in complaints:
+                    wo = getattr(c.incident, 'work_order', None)
+                    records.append({
+                        'reference': c.reference,
+                        'title': c.title,
+                        'description': c.description,
+                        'category': c.category,
+                        'location': c.location.full_name,
+                        'location_detail': c.location_detail,
+                        'asset': f'{c.asset.code} · {c.asset.name}' if c.asset else None,
+                        'reporter': c.reporter.get_full_name() or c.reporter.username,
+                        'assignee': (wo.assignee.get_full_name() or wo.assignee.username) if (wo and wo.assignee) else None,
+                        'priority': wo.priority if wo else 'normal',
+                        'state': wo.state if wo else 'submitted',
+                        'submitted_at': c.created_at.isoformat(),
+                        'acknowledged_at': wo.acknowledged_at.isoformat() if (wo and wo.acknowledged_at) else None,
+                        'resolved_at': wo.resolved_at.isoformat() if (wo and wo.resolved_at) else None,
+                        'closed_at': wo.closed_at.isoformat() if (wo and wo.closed_at) else None,
+                        'resolution_due': wo.resolution_due.isoformat() if (wo and wo.resolution_due) else None,
+                    })
+                with open(filepath, 'w', encoding='utf-8') as f:
+                    json.dump(records, f, indent=2)
+                row_count = len(records)
+            else:
+                with open(filepath, 'w', newline='', encoding='utf-8') as f:
+                    w = csv.writer(f)
+                    w.writerow([
+                        'Reference', 'Title', 'Category', 'Location', 'Location Detail', 'Asset',
+                        'Reporter', 'Assignee', 'Priority', 'State',
+                        'Submitted At', 'Acknowledged At', 'Resolved At', 'Closed At', 'Resolution Due'
+                    ])
+                    row_count = 0
+                    for c in complaints:
+                        wo = getattr(c.incident, 'work_order', None)
+                        w.writerow([
+                            c.reference,
+                            c.title,
+                            c.category,
+                            c.location.full_name,
+                            c.location_detail,
+                            f'{c.asset.code} · {c.asset.name}' if c.asset else '',
+                            c.reporter.get_full_name() or c.reporter.username,
+                            (wo.assignee.get_full_name() or wo.assignee.username) if (wo and wo.assignee) else '',
+                            wo.priority if wo else 'normal',
+                            wo.state if wo else 'submitted',
+                            c.created_at.isoformat(),
+                            wo.acknowledged_at.isoformat() if (wo and wo.acknowledged_at) else '',
+                            wo.resolved_at.isoformat() if (wo and wo.resolved_at) else '',
+                            wo.closed_at.isoformat() if (wo and wo.closed_at) else '',
+                            wo.resolution_due.isoformat() if (wo and wo.resolution_due) else '',
+                        ])
+                        row_count += 1
+
+        elif run.report_type == 'maintenance_compliance':
+            qs = MaintenanceOccurrence.objects.select_related('schedule', 'schedule__asset', 'schedule__location', 'completed_by', 'checklist_result').all()
+            start_date = params.get('start_date')
+            end_date = params.get('end_date')
+            if start_date or end_date:
+                today = timezone.localdate()
+                def _parse_d(val, default):
+                    if not val: return default
+                    if isinstance(val, datetime): return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+                    if isinstance(val, date): return val
+                    try: return date.fromisoformat(str(val)[:10])
+                    except: return default
+                end_d = _parse_d(end_date, today)
+                start_d = _parse_d(start_date, end_d - timedelta(days=30))
+                qs = qs.filter(due_date__range=(start_d, end_d))
+
+            if params.get('location_id'):
+                loc_ids = descendants_and_self(params['location_id'])
+                qs = qs.filter(Q(schedule__location_id__in=loc_ids) | Q(schedule__asset__location_id__in=loc_ids))
+            if params.get('category'):
+                qs = qs.filter(schedule__category=params['category'])
+
+            if run.export_format == 'json':
+                records = []
+                for occ in qs:
+                    cr = getattr(occ, 'checklist_result', None)
+                    records.append({
+                        'id': occ.id,
+                        'schedule_title': occ.schedule.title,
+                        'category': occ.schedule.category,
+                        'location': occ.schedule.location.full_name if occ.schedule.location else (occ.schedule.asset.location.full_name if occ.schedule.asset else None),
+                        'asset': f'{occ.schedule.asset.code} · {occ.schedule.asset.name}' if occ.schedule.asset else None,
+                        'due_date': occ.due_date.isoformat(),
+                        'status': occ.status,
+                        'completed_by': (occ.completed_by.get_full_name() or occ.completed_by.username) if occ.completed_by else None,
+                        'completed_at': occ.completed_at.isoformat() if occ.completed_at else None,
+                        'has_findings': cr.has_findings if cr else False,
+                        'findings': cr.findings if cr else '',
+                        'skip_reason': occ.skip_reason,
+                    })
+                with open(filepath, 'w', encoding='utf-8') as f:
+                    json.dump(records, f, indent=2)
+                row_count = len(records)
+            else:
+                with open(filepath, 'w', newline='', encoding='utf-8') as f:
+                    w = csv.writer(f)
+                    w.writerow([
+                        'Occurrence ID', 'Schedule Title', 'Category', 'Location', 'Asset',
+                        'Due Date', 'Status', 'Completed By', 'Completed At', 'Has Findings', 'Findings', 'Skip Reason'
+                    ])
+                    row_count = 0
+                    for occ in qs:
+                        cr = getattr(occ, 'checklist_result', None)
+                        loc_name = occ.schedule.location.full_name if occ.schedule.location else (occ.schedule.asset.location.full_name if occ.schedule.asset else '')
+                        asset_name = f'{occ.schedule.asset.code} · {occ.schedule.asset.name}' if occ.schedule.asset else ''
+                        w.writerow([
+                            occ.id,
+                            occ.schedule.title,
+                            occ.schedule.category,
+                            loc_name,
+                            asset_name,
+                            occ.due_date.isoformat(),
+                            occ.status,
+                            (occ.completed_by.get_full_name() or occ.completed_by.username) if occ.completed_by else '',
+                            occ.completed_at.isoformat() if occ.completed_at else '',
+                            'Yes' if (cr and cr.has_findings) else 'No',
+                            cr.findings if cr else '',
+                            occ.skip_reason or '',
+                        ])
+                        row_count += 1
+        else:
+            raise ApiError(f'Unsupported report type: {run.report_type}')
+
+        run.file_path = filepath
+        run.file_size_bytes = os.path.getsize(filepath)
+        run.row_count = row_count
+        run.status = 'completed'
+        run.completed_at = timezone.now()
+        run.error_message = None
+        run.save(update_fields=['file_path', 'file_size_bytes', 'row_count', 'status', 'completed_at', 'error_message'])
+    except Exception as e:
+        run.status = 'failed'
+        run.error_message = str(e)
+        run.completed_at = timezone.now()
+        run.save(update_fields=['status', 'error_message', 'completed_at'])
+        raise
+
+    return run

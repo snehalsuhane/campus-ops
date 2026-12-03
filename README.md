@@ -1,11 +1,10 @@
 # CampusOps — Campus Facility Management
 
-
 CampusOps brings campus complaints, service assignments, repair verification, and preventive maintenance into one role-based workspace. This repository contains the version 1.0 academic submission, with a Django backend, React interface, persistent records, and automated verification.
 
 ## Setup and launch
 
-Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demonstration data.
+Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demo accounts and the campus location catalog.
 
 ```bash
 cd path/to/campusops
@@ -33,20 +32,20 @@ All newly seeded accounts use the password **`CampusOps@123`**. Enter the userna
 |---|---|---|
 | `student` | Reporter | Submit and track complaints; confirm or reopen a repair. |
 | `resident` | Second reporter | See that another reporter's complaints are inaccessible. |
-| `engineer` | Engineer | Handle Hostel A / Academic Block work and assign a technician. |
+| `engineer` | Engineer | Handle assigned campus work and assign a technician. |
 | `technician` | Technician | See and act only on work assigned to this account. |
 | `coordinator` | Coordinator | Review the campus queue and assign unowned work. |
 | `admin` | Administrator | Use the campus registry and `/admin/` configuration. |
 
 ## Complaint workflow
 
-1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Hostel A / Room 214**. Equipment selection is optional; a JPEG/PNG photo is optional.
-2. Record the tracking number, then sign out and sign in as `engineer`.
-3. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
+1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Type the exact room or landmark, or select a known internal location if listed. Equipment selection and a JPEG/PNG photo are optional.
+2. Record the tracking number, then sign out and sign in as `coordinator`. Open the unassigned report and assign it to `engineer`.
+3. Sign in as `engineer`. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
 4. Sign in as `student` again. Open the report and **Confirm resolution**, or choose **Issue still exists** and give a reopening reason.
 5. Review the activity timeline. Staff-only notes are hidden from reporters.
 
-For technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. An issue in the **Other** category has no seeded owner and remains visible for coordinator assignment.
+To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. No service-category owner is seeded; new reports remain visible for coordinator assignment until a real category-to-team roster is configured. Old demo locations are hidden from new intake but remain attached to historical complaints.
 
 ## Features
 
@@ -65,9 +64,14 @@ For technician handover, use **Assign / reassign** as an engineer/coordinator, c
 - Checklist-based inspections with immutable snapshots, finding tracking, and direct repair work order generation.
 - Shared incident linking with atomic merge, circular reference prevention, and strict deadline/priority reconciliation.
 - Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
-- Idempotent evaluation configuration and migrations. PostgreSQL connection support and local container configuration are provided.
+- Reconciled period metrics engine with mathematical deduplication ratios, SLA compliance rates, and median durations strictly excluding open cases.
+- Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
+- Export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and a staging worker scheduler.
+- Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
+- Evaluated hybrid triage gate with deterministic safety keyword overrides and confidence thresholding. The live complaint UI currently uses the rule-based priority policy.
+- Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
-M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), and M4 (equipment history, maintenance, and incident linking) are implemented. The implementation checklist and evidence are in [docs/milestones.md](docs/milestones.md).
+M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
 
 ## Provisional workflow policy
 
@@ -83,6 +87,21 @@ python manage.py close_unverified --actor coordinator
 
 The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled by the supplied scripts. A supervisor should review the provisional policy before institutional use.
 
+To generate an auditable period report or raw data export via CLI:
+
+```bash
+python manage.py generate_period_report --type monthly_service --format csv
+python manage.py generate_period_report --type raw_complaints --format json --actor coordinator
+```
+
+To run the incident-aware NLP evaluation comparing the rule baseline vs. statistical classifier:
+
+```bash
+python manage.py evaluate_nlp
+# or for JSON output:
+python manage.py evaluate_nlp --json
+```
+
 ## Database options
 
 SQLite is the default for self-contained local assessment. Set `DATABASE_URL` to use PostgreSQL without changing application code:
@@ -97,6 +116,36 @@ python manage.py runserver 0.0.0.0:8001
 With Docker available, run `docker compose up --build`. The multi-stage image builds the frontend, installs the backend, starts PostgreSQL, applies migrations, and loads demo data. The application is available on port 8001. This is a development configuration; PostgreSQL migration and workflow tests were verified separately against an isolated PostgreSQL 16 instance.
 
 Environment settings are documented in `.env.example`; Django reads exported environment variables, not the file automatically. Do not copy production credentials into the repository. `DJANGO_DEBUG=0` requires a separately configured secret key and proper static hosting; the development server is for local demonstration.
+
+## Backup, restore, and disaster recovery
+
+To perform an atomic, coordinated backup of the database and media assets:
+
+```bash
+bash scripts/backup.sh
+```
+
+To restore from an existing backup archive:
+
+```bash
+bash scripts/restore.sh data/backups/campusops_backup_<TIMESTAMP>.tar.gz
+```
+
+To execute an automated end-to-end backup and restore verification drill:
+
+```bash
+python scripts/verify_backup_restore.py
+```
+
+## Staging deployment
+
+To bootstrap a containerized staging environment with PostgreSQL 16, Django Gunicorn web service, and background automation worker, first set the required `CAMPUSOPS_DB_PASSWORD`, `CAMPUSOPS_SECRET_KEY`, and `CAMPUSOPS_ALLOWED_HOSTS` values described in the runbook:
+
+```bash
+docker compose -f deploy/docker-compose.staging.yml up -d --build
+```
+
+Detailed operational runbooks, disaster recovery procedures, and secret rotation steps are documented in [docs/staging-and-runbook.md](docs/staging-and-runbook.md).
 
 ## Verification
 
@@ -120,17 +169,18 @@ Start the app first. This check creates a clearly named test report and updates 
 ```text
 campusops/                 Django configuration and SPA entry point
 operations/                Domain records, permissions, workflow, API, seed and tests
+automation/                Outbox processor, overdue sweeps, scheduled tasks and reports
 frontend/src/              React application and responsive styles
-scripts/                   Startup and verification helpers
-deploy/ + compose.yaml     Development container configuration
-docs/                      API, role policies and milestone evidence
-deliverables/              Preserved plans, PDFs and diagrams; implementation status tracker
-data/                      Local database and protected uploads (ignored)
+scripts/                   Backup, restore, verification and startup scripts
+deploy/                    Dockerfile and staging docker-compose configurations
+docs/                      Architecture, API, runbooks, usability study, and BTP evaluation
+deliverables/              Preserved plans, PDFs, diagrams, and prototype status tracker
+data/                      Local database, exports, backups, and protected uploads
 ```
 
-Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), and the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md).
+Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), the pending usability study protocol is in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the final BTP evaluation and demonstration guide is in [docs/final-release-and-btp-evaluation.md](docs/final-release-and-btp-evaluation.md).
 
-Period reporting/export, NLP classification, BMS integration, and institutional pilot evaluation are outside the submitted implementation. Scheduled maintenance, shared-incident linking, and recurrence analysis are implemented. CampusOps requires no live or historical sensor data.
+The core software milestones are implemented. Staging deployment, live campus policy approval, and the supervised pilot still require evidence in the target environment. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are out of scope.
 
 ## Android app over local Wi-Fi
 

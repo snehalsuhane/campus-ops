@@ -13,5 +13,5 @@ def index(request):
 
 
 urlpatterns = [path('admin/', admin.site.urls), path('api/', include('operations.urls')),
-               path('', index), re_path(r'^(?:complaints|work|registry|project)/?$', index)]
+               path('', index), re_path(r'^(?:complaints|work|maintenance|reports|registry)/?$', index)]
 

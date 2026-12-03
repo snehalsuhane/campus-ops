@@ -1,6 +1,9 @@
 import datetime
 import json
+import os
+import re
 from functools import wraps
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
 from django.db.models import Count, OuterRef, Q, Subquery, Value
@@ -11,13 +14,15 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from .models import (
     Asset, Attachment, CATEGORIES, EscalationEvent, Incident, Location,
-    Notification, PriorityDecision, Profile, STATES, WorkOrder,
+    Notification, PriorityDecision, Profile, ReportRun, STATES, WorkOrder,
 )
 from .services import (
-    ApiError, apply_action, asset_history, create_maintenance_finding,
-    create_maintenance_schedule, has_scope, link_incidents, person, role,
+    ApiError, apply_action, asset_history, calculate_period_metrics,
+    create_maintenance_finding, create_maintenance_schedule, create_report_run,
+    execute_report_run, has_scope, link_incidents, person, role,
     submit_complaint, submit_checklist, summary, visible_complaints,
-    _occurrence_dict, _priority_decision_dict, _recurrence_flag, _schedule_dict,
+    _occurrence_dict, _priority_decision_dict, _recurrence_flag,
+    _report_run_dict, _schedule_dict,
 )
 
 
@@ -46,7 +51,8 @@ def body(request):
 @require_http_methods(['GET'])
 def session(request):
     return JsonResponse({'user': person(request.user) if request.user.is_authenticated else None,
-                         'version': '1.0.0'})
+                         'version': '1.0.0',
+                         'prototype': settings.DEBUG or os.environ.get('CAMPUSOPS_SEED_DEMO') == '1'})
 
 
 @require_http_methods(['POST'])
@@ -74,8 +80,8 @@ def sign_out(request):
 @require_http_methods(['GET'])
 def registry(request):
     locations = [{'id': loc.pk, 'name': loc.name, 'full_name': loc.full_name, 'kind': loc.kind, 'parent_id': loc.parent_id}
-                 for loc in Location.objects.select_related('parent__parent').all()]
-    assets = list(Asset.objects.values('id', 'name', 'code', 'location_id', 'category'))
+                 for loc in Location.objects.filter(is_active=True).select_related('parent__parent').all()]
+    assets = list(Asset.objects.filter(location__is_active=True).values('id', 'name', 'code', 'location_id', 'category'))
     staff = [person(u) for u in get_user_model().objects.filter(is_active=True, profile__role__in=['technician', 'engineer', 'coordinator'])]
     if role(request.user) in ['reporter', 'technician']:
         staff = []
@@ -91,6 +97,22 @@ def complaints(request):
         complaint, created = submit_complaint(request.user, data, request.headers.get('Idempotency-Key'), request.FILES.get('photo'))
         return JsonResponse({'complaint': summary(complaint)}, status=201 if created else 200)
     queryset = visible_complaints(request.user)
+    queue = request.GET.get('queue', '')
+    if queue and role(request.user) == 'reporter':
+        raise ApiError('Staff queues are not available to reporters.', 403)
+    if queue == 'unassigned':
+        queryset = queryset.filter(incident__work_order__assignee__isnull=True).exclude(
+            incident__work_order__state__in=['resolved', 'closed'])
+    elif queue == 'overdue':
+        now = timezone.now()
+        queryset = queryset.exclude(incident__work_order__state__in=['resolved', 'closed']).filter(
+            Q(incident__work_order__resolution_due__lt=now) |
+            Q(incident__work_order__acknowledged_at__isnull=True,
+              incident__work_order__acknowledgement_due__lt=now))
+    elif queue == 'critical':
+        queryset = queryset.exclude(incident__work_order__state__in=['resolved', 'closed'])
+    elif queue:
+        raise ApiError('Unknown staff queue.')
     if request.GET.get('priority'):
         latest_priority = PriorityDecision.objects.filter(
             work_order__incident_id=OuterRef('incident_id'),
@@ -106,6 +128,13 @@ def complaints(request):
         queryset = queryset.filter(Q(title__icontains=term) | Q(reference__icontains=term) | Q(description__icontains=term))
     if request.GET.get('assigned') == 'me':
         queryset = queryset.filter(incident__work_order__assignee=request.user)
+    if queue == 'critical':
+        latest_priority = Subquery(PriorityDecision.objects.filter(
+            work_order=OuterRef('incident__work_order')
+        ).order_by('-created_at', '-id').values('priority')[:1])
+        queryset = queryset.annotate(queue_priority=latest_priority).filter(queue_priority='critical')
+    if queue:
+        queryset = queryset.order_by('incident__work_order__resolution_due', 'created_at')
     paginator = Paginator(queryset, 30)
     page = paginator.get_page(request.GET.get('page', 1))
     return JsonResponse({'results': [summary(c) for c in page], 'count': paginator.count,
@@ -189,7 +218,7 @@ def dashboard(request):
     # M4 Sprint B: upcoming maintenance count
     from .models import MaintenanceOccurrence
     upcoming_maintenance = MaintenanceOccurrence.objects.filter(
-        due_date__lte=datetime.date.today() + datetime.timedelta(days=30),
+        due_date__lte=timezone.localdate() + datetime.timedelta(days=30),
         status__in=['pending', 'generated'],
     ).count()
 
@@ -390,14 +419,15 @@ def maintenance_occurrences(request):
     from .models import MaintenanceOccurrence
     if role(request.user) == 'reporter':
         raise ApiError('Maintenance occurrences are accessible to staff only.', 403)
-    cutoff = datetime.date.today() + datetime.timedelta(days=30)
+    today = timezone.localdate()
+    cutoff = today + datetime.timedelta(days=30)
     qs = (
         MaintenanceOccurrence.objects
         .select_related('schedule', 'completed_by')
-        .filter(due_date__lte=cutoff, status__in=['pending', 'generated'])
+        .filter(Q(due_date__lte=cutoff, status__in=['pending', 'generated']) |
+                Q(status='skipped', skipped_at__date__gte=today - datetime.timedelta(days=30)))
         .order_by('due_date')
     )
-    today = datetime.date.today()
     results = []
     for occ in qs:
         d = _occurrence_dict(occ)
@@ -422,9 +452,10 @@ def maintenance_occurrence_detail(request, occurrence_id):
     except MaintenanceOccurrence.DoesNotExist:
         raise ApiError('Occurrence not found.', 404)
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     data = _occurrence_dict(occ)
     data['overdue'] = occ.due_date < today and occ.status in ('pending', 'generated')
+    data['schedule_template'] = occ.schedule.checklist_template
 
     # Include checklist result if present.
     if hasattr(occ, 'checklist_result'):
@@ -544,6 +575,31 @@ def incident_detail(request, incident_id):
 
 
 @api
+@require_http_methods(['GET'])
+def incident_candidates(request, incident_id):
+    if role(request.user) not in ['coordinator', 'administrator']:
+        raise ApiError('Only coordinators and administrators can find duplicate incidents.', 403)
+    source = visible_complaints(request.user).filter(incident_id=incident_id).first()
+    if not source:
+        raise ApiError('Incident not found.', 404)
+    term = request.GET.get('q', '').strip()[:100]
+    candidates = visible_complaints(request.user).exclude(incident_id=incident_id).filter(
+        incident__canonical__isnull=True)
+    if term:
+        candidates = candidates.filter(Q(reference__icontains=term) | Q(title__icontains=term) |
+                                       Q(asset__code__icontains=term) | Q(location__name__icontains=term))
+    else:
+        candidates = candidates.filter(Q(location_id=source.location_id) |
+                                       Q(asset_id=source.asset_id, asset__isnull=False))
+    candidates = candidates.order_by('-created_at')[:20]
+    return JsonResponse({'results': [
+        {'incident_id': c.incident_id, 'reference': c.reference, 'title': c.title,
+         'location': c.location.full_name, 'state': c.incident.work_order.state}
+        for c in candidates
+    ]})
+
+
+@api
 @require_http_methods(['POST'])
 def incident_link(request, incident_id):
     """Merge another incident into this canonical incident."""
@@ -558,3 +614,99 @@ def incident_link(request, incident_id):
         raise ApiError('A reason is required when linking incidents.')
     result = link_incidents(request.user, incident_id, merge_id, reason)
     return JsonResponse(result, status=200)
+
+
+# ---------------------------------------------------------------------------
+# M5: Management Analytics, Metrics, and Export Views
+# ---------------------------------------------------------------------------
+
+@api
+@require_http_methods(['GET'])
+def reports_metrics(request):
+    """Returns calculated period metrics for analytics dashboards."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to view management metrics.', 403)
+
+    start_date = request.GET.get('start_date')
+    end_date = request.GET.get('end_date')
+    location_id = request.GET.get('location_id')
+    category = request.GET.get('category')
+
+    metrics = calculate_period_metrics(
+        request.user,
+        start_date=start_date,
+        end_date=end_date,
+        location_id=int(location_id) if location_id and location_id.isdigit() else None,
+        category=category or None,
+    )
+    return JsonResponse({'metrics': metrics})
+
+
+@api
+@require_http_methods(['GET', 'POST'])
+def reports_runs(request):
+    """Lists previous report runs or triggers an asynchronous report export."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to access report exports.', 403)
+
+    if request.method == 'GET':
+        if role(request.user) in ['coordinator', 'administrator']:
+            runs = ReportRun.objects.select_related('requested_by').all()[:50]
+        else:
+            runs = ReportRun.objects.filter(requested_by=request.user).select_related('requested_by')[:50]
+        return JsonResponse({'results': [_report_run_dict(r) for r in runs]})
+
+    # POST: create and run export
+    data = body(request)
+    report_type = data.get('report_type', 'monthly_service')
+    export_format = data.get('export_format', 'csv')
+    parameters = data.get('parameters', {})
+
+    run = create_report_run(
+        request.user,
+        report_type=report_type,
+        export_format=export_format,
+        parameters=parameters,
+    )
+    run = execute_report_run(run.pk)
+    return JsonResponse({'report_run': _report_run_dict(run)}, status=201)
+
+
+@api
+@require_http_methods(['GET'])
+def reports_download(request, run_id):
+    """Streams the generated report file to the client with strict permission and path traversal checks."""
+    if role(request.user) == 'reporter':
+        raise ApiError('Reporters are not authorized to download report exports.', 403)
+
+    try:
+        run = ReportRun.objects.select_related('requested_by').get(pk=run_id)
+    except ReportRun.DoesNotExist:
+        raise ApiError('Report run not found.', 404)
+
+    # Permission check: coordinators/administrators or the user who requested it
+    if role(request.user) not in ['coordinator', 'administrator'] and run.requested_by != request.user:
+        raise ApiError('You do not have permission to download this report.', 403)
+
+    if run.status != 'completed' or not run.file_path:
+        raise ApiError('Report file is not ready or does not exist.', 404)
+
+    export_dir = os.path.realpath(os.path.join(settings.BASE_DIR, 'data', 'exports'))
+    real_file_path = os.path.realpath(run.file_path)
+
+    # Strict Path Traversal / LFI Prevention: enforce that the target is inside data/exports/
+    if not (real_file_path == export_dir or real_file_path.startswith(export_dir + os.sep)):
+        raise ApiError('Access denied: invalid file path.', 403)
+
+    if not os.path.isfile(real_file_path):
+        raise ApiError('Report file does not exist on disk.', 404)
+
+    raw_filename = os.path.basename(real_file_path)
+    safe_filename = re.sub(r'[^a-zA-Z0-9_.-]', '_', raw_filename)
+    content_type = 'text/csv' if run.export_format == 'csv' else 'application/json'
+
+    response = FileResponse(open(real_file_path, 'rb'), content_type=content_type)
+    response['Content-Disposition'] = f'attachment; filename="{safe_filename}"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-cache, no-store, must-revalidate'
+    return response
