@@ -13,5 +13,6 @@ npm run build --prefix frontend
 mkdir -p data
 python manage.py migrate
 python manage.py seed_demo
+python manage.py train_nlp
 
 echo "Setup complete. Start CampusOps with: bash scripts/start.sh"

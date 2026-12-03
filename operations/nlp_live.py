@@ -4,6 +4,7 @@ import hashlib
 import csv
 import json
 import logging
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -63,7 +64,12 @@ def _fit(records, field):
 def _predict(bundle, text):
     baseline = RuleBaselineClassifier()
     rule_category = baseline.predict_category(text)
-    rule_priority, _ = baseline.predict_priority(text)
+    # A negated hazard is evidence of absence, not an emergency report.
+    priority_text = re.sub(
+        r'\b(?:no|not|without)\s+(?:\w+\s+){0,2}?(?:smoke|sparks?|sparking|fire|gas leak|burning smell)\b',
+        '', text, flags=re.IGNORECASE,
+    )
+    rule_priority, _ = baseline.predict_priority(priority_text)
     result = {'model_version': bundle['version']}
     for field, rule_label, default_label in (
         ('category', rule_category, 'other'), ('priority', rule_priority, 'normal')
@@ -181,13 +187,25 @@ def _load(path, modified_ns):
     return joblib.load(path)
 
 
+@lru_cache(maxsize=1)
+def _bundled_model():
+    """Allow fresh checkouts and test databases to classify without a generated artifact."""
+    records = get_curated_seed_dataset() + load_csv(
+        Path(settings.BASE_DIR) / 'datasets' / 'complaints_synthetic.csv'
+    )
+    return {
+        'version': 'hybrid-tfidf-logreg-bundled',
+        'category_model': _fit(records, 'category'),
+        'priority_model': _fit(records, 'priority'),
+    }
+
+
 def suggest(title, description):
-    """Return an advisory prediction, or None if no trained model is available."""
-    if not MODEL_PATH.exists():
-        return None
+    """Classify a report using the trained hybrid text pipeline."""
     try:
-        bundle = _load(str(MODEL_PATH), MODEL_PATH.stat().st_mtime_ns)
+        bundle = (_load(str(MODEL_PATH), MODEL_PATH.stat().st_mtime_ns)
+                  if MODEL_PATH.exists() else _bundled_model())
         return _predict(bundle, f'{title} {description}')
-    except (OSError, ValueError, KeyError, ImportError) as error:
-        logger.warning('NLP suggestion unavailable: %s', error)
+    except (OSError, ValueError, KeyError, ImportError, FileNotFoundError) as error:
+        logger.error('Text triage unavailable: %s', error)
         return None

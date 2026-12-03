@@ -130,44 +130,10 @@ def summary(complaint):
 
 
 # ---------------------------------------------------------------------------
-# Sprint A: Priority rules — returns (priority, reason, rule_id)
+# Live text triage policy
 # ---------------------------------------------------------------------------
 
-PRIORITY_RULES = [
-    # (rule_id, check_fn) → (priority, reason)
-    # Rules are evaluated in order; first match wins.
-    ('hazard-v2',
-     lambda text, safety, category, hour:
-         ('critical', 'Description indicates an immediate hazard. Immediate staff review is required.', 'hazard-v2')
-         if any(w in text for w in ['electric shock', 'sparking', 'burning smell', 'smoke', 'trapped', 'on fire'])
-         else None),
-    ('reported-safety-v2',
-     lambda text, safety, category, hour:
-         ('urgent', 'Possible safety concern reported; staff should assess the actual risk.', 'reported-safety-v2')
-         if safety else None),
-    ('stair-night-v1',
-     lambda text, safety, category, hour:
-         ('urgent', 'Staircase lighting reported at night; safe access may be affected.', 'stair-night-v1')
-         if category == 'lighting' and 'stair' in text and (hour >= 18 or hour < 6)
-         else None),
-    ('service-disruption-v1',
-     lambda text, safety, category, hour:
-         ('urgent', 'Reported disruption to an essential service.', 'service-disruption-v1')
-         if any(w in text for w in ['overflow', 'no water', 'power outage', 'flooding'])
-         else None),
-]
-POLICY_VERSION = 'prototype-v2'
-
-
-def decide_priority(title, description, safety, category, now):
-    """Return (priority, reason, rule_id). First matching rule wins; falls back to 'normal'."""
-    text = f'{title} {description}'.lower()
-    hour = timezone.localtime(now).hour
-    for rule_id, check in PRIORITY_RULES:
-        result = check(text, safety, category, hour)
-        if result:
-            return result
-    return 'normal', 'Routine service request; no reported safety or essential-service disruption.', 'routine-v1'
+POLICY_VERSION = 'nlp-hybrid-v1'
 
 
 def find_owner(location, category):
@@ -298,11 +264,10 @@ def submit_complaint(user, data, key, photo=None):
     equipment_detail = equipment_detail.strip()
     if location.kind in ['building', 'outdoor'] and not location_detail:
         raise ApiError('Enter the room, area, road, or nearby landmark.')
-    safety = data.get('safety_concern') in [True, 'true', '1']
     prepared = prepare_photo(photo)
     payload = {'title': title, 'description': description, 'category': category, 'location': location.pk,
                'location_detail': location_detail,
-               'asset': asset.pk if asset else None, 'equipment_detail': equipment_detail, 'safety': safety,
+               'asset': asset.pk if asset else None, 'equipment_detail': equipment_detail,
                'photo': hashlib.sha256(prepared).hexdigest() if prepared else None}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     # Per-user locking serialises concurrent retry requests on PostgreSQL.
@@ -314,9 +279,17 @@ def submit_complaint(user, data, key, photo=None):
                 raise ApiError('This submission key has already been used for another report.', 409)
             return existing, False
         now = timezone.now()
-        priority, reason, rule_id = decide_priority(title, description, safety, category, now)
         from operations.nlp_live import suggest
         nlp_suggestion = suggest(title, description)
+        if nlp_suggestion is None:
+            raise ApiError('Text triage is temporarily unavailable. Please retry shortly.', 503)
+        priority = nlp_suggestion['priority']
+        source = nlp_suggestion['priority_source']
+        reason = (f'Text triage detected an immediate hazard in the description. Staff review is required.'
+                  if priority == 'critical' and source == 'domain_rule' else
+                  f'Text triage assessed this report as {priority.title()} ({source.replace("_", " ")}). '
+                  f'{"Staff review is recommended." if nlp_suggestion["needs_review"] else ""}')
+        rule_id = f'nlp-{source}'
         owner = find_owner(location, category)
         mapping = find_responsibility(location, category)
         incident = Incident.objects.create()
@@ -324,7 +297,7 @@ def submit_complaint(user, data, key, photo=None):
             reference=f'COP-{now:%y}-{uuid.uuid4().hex[:6].upper()}',
             reporter=user, incident=incident, title=title, description=description,
             location=location, location_detail=location_detail, asset=asset, equipment_detail=equipment_detail,
-            category=category, safety_concern=safety, nlp_suggestion=nlp_suggestion,
+            category=category, safety_concern=False, nlp_suggestion=nlp_suggestion,
             idempotency_key=key, payload_hash=digest,
         )
         hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[priority]

@@ -12,11 +12,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY campusops campusops
 COPY operations operations
+COPY datasets datasets
 COPY automation automation
 COPY scripts/ scripts/
 COPY manage.py manage.py
 COPY --from=frontend /build/frontend/dist frontend/dist
 RUN mkdir -p data
+RUN python manage.py train_nlp
 RUN python manage.py collectstatic --noinput
 EXPOSE 8000
 CMD ["gunicorn", "campusops.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-"]

@@ -15,6 +15,9 @@ fi
 mkdir -p data
 python manage.py migrate
 python manage.py seed_demo
+if [[ ! -f data/nlp_model.joblib ]]; then
+  python manage.py train_nlp
+fi
 export DJANGO_ALLOWED_HOSTS="${DJANGO_ALLOWED_HOSTS:-*}"
 echo "CampusOps is available on this computer's LAN address at port 8001."
 python manage.py runserver 0.0.0.0:8001
