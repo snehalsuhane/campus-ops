@@ -65,7 +65,7 @@ Access to `/api/reports/metrics`, `/api/reports/runs`, and report downloads is s
 
 ## Machine Learning & Hybrid Triage (Stage 6)
 
-The following classifier and hybrid gate are used by the evaluation command. Live complaint intake uses the rule-based priority policy; the UI does not present classifier suggestions or route low-confidence predictions:
+The following classifier and hybrid gate are used by the evaluation command. Live complaint intake uses the rule-based priority policy. When `train_nlp` has produced a local model, new complaints also store an advisory suggestion combining scikit-learn TF-IDF/logistic regression with domain terms. Staff see the suggested category, priority, decision sources, version and uncalibrated model scores; suggestions needing review are marked in the complaint detail. This does not create a separate review queue or alter live priority:
 - **Incident-Aware Splitting**: Prevents duplicate report data leakage by enforcing that complaints belonging to the same canonical incident remain strictly in the same split ($\text{Train} \cap \text{Test} = \emptyset$).
 - **Keyword override**: In the evaluation gate, matching hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) force priority to `critical` (`priority_source='safety_rule_override'`). Recall beyond the example dataset has not been measured here.
 - **Confidence gating**: In evaluation output, predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True`. This does not create a live coordinator queue item.

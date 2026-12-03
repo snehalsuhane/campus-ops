@@ -108,6 +108,7 @@ def summary(complaint):
         'equipment_detail': complaint.equipment_detail,
         'priority': order.priority,
         'priority_reason': order.priority_reason,
+        'nlp_suggestion': complaint.nlp_suggestion,
         'state': order.state,
         'revision': order.revision,
         'work_order_id': order.pk,
@@ -314,6 +315,8 @@ def submit_complaint(user, data, key, photo=None):
             return existing, False
         now = timezone.now()
         priority, reason, rule_id = decide_priority(title, description, safety, category, now)
+        from operations.nlp_live import suggest
+        nlp_suggestion = suggest(title, description)
         owner = find_owner(location, category)
         mapping = find_responsibility(location, category)
         incident = Incident.objects.create()
@@ -321,7 +324,7 @@ def submit_complaint(user, data, key, photo=None):
             reference=f'COP-{now:%y}-{uuid.uuid4().hex[:6].upper()}',
             reporter=user, incident=incident, title=title, description=description,
             location=location, location_detail=location_detail, asset=asset, equipment_detail=equipment_detail,
-            category=category, safety_concern=safety,
+            category=category, safety_concern=safety, nlp_suggestion=nlp_suggestion,
             idempotency_key=key, payload_hash=digest,
         )
         hours = {'critical': (.25, 4), 'urgent': (2, 24), 'normal': (8, 72)}[priority]

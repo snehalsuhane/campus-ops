@@ -216,6 +216,16 @@ class WorkflowTests(TestCase):
         data = self.create(title='Sparking AC unit', description='The AC unit is sparking and needs immediate attention.', safety_concern=True).json()['complaint']
         self.assertEqual(data['priority'], 'critical')
 
+    def test_nlp_suggestion_is_saved_without_changing_rule_priority(self):
+        from unittest.mock import patch
+        suggestion = {'model_version': 'test-model', 'category': 'hvac', 'category_confidence': 0.7,
+                      'priority': 'normal', 'priority_confidence': 0.6, 'needs_review': True}
+        with patch('operations.nlp_live.suggest', return_value=suggestion):
+            data = self.create(safety_concern=True).json()['complaint']
+        self.assertEqual(data['priority'], 'urgent')
+        self.assertEqual(data['nlp_suggestion'], suggestion)
+        self.assertEqual(Complaint.objects.get(pk=data['id']).nlp_suggestion, suggestion)
+
     def test_photo_scope_and_validation(self):
         stream = io.BytesIO()
         Image.new('RGB', (10, 10), 'green').save(stream, 'PNG')

@@ -118,6 +118,7 @@ class Complaint(models.Model):
     equipment_detail = models.CharField(max_length=240, blank=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
     safety_concern = models.BooleanField(default=False)
+    nlp_suggestion = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     idempotency_key = models.CharField(max_length=80)
     payload_hash = models.CharField(max_length=64)

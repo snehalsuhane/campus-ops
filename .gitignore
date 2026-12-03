@@ -12,6 +12,7 @@ venv/
 .env.*
 !.env.example
 data/
+datasets/*.zip
 *.sqlite3
 *.log
 

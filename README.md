@@ -68,7 +68,7 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
 - Export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and a staging worker scheduler.
 - Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
-- Evaluated hybrid triage gate with deterministic safety keyword overrides and confidence thresholding. The live complaint UI currently uses the rule-based priority policy.
+- Evaluated hybrid triage gate with deterministic safety keyword overrides and confidence thresholding. Live intake keeps rule-based priority and stores a versioned NLP suggestion for staff review when a trained model is available.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
 M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
@@ -101,6 +101,8 @@ python manage.py evaluate_nlp
 # or for JSON output:
 python manage.py evaluate_nlp --json
 ```
+
+To train the advisory live classifier, run `python manage.py train_nlp`. It combines the 44 curated examples with 72 additional labeled synthetic examples in `datasets/complaints_synthetic.csv`, saves a local model under `data/`, and prints incident-separated holdout metrics for both the statistical model and a hybrid suggestion using domain terms. Individual holdout predictions go to `data/nlp_holdout_results.csv`; use `--csv` and `--output-csv` to choose other paths. New complaints store the hybrid's suggested category, priority, source, model version, and uncalibrated model scores; staff can see them in complaint details. Suggestions never change priority, routing, or deadlines. These synthetic examples do not establish real-world accuracy. Collect and label real campus complaints before considering automatic triage.
 
 ## Database options
 

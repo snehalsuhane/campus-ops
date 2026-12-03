@@ -1,0 +1,73 @@
+incident_id,title,description,category,priority
+1001,Ceiling light flickering,The classroom tube light keeps blinking during lectures.,lighting,normal
+1002,Reading lamp failed,The desk lamp in the library will not switch on.,lighting,normal
+1003,Corridor bulb out,One bulb near the staff room has stopped working.,lighting,normal
+1004,Street lamp dim,The lamp along the main gate road is very dim after sunset.,lighting,normal
+1005,Loose light fitting,A ceiling light cover is loose but the lamp still works.,lighting,normal
+1006,Projector room light dead,The light above the screen is not turning on.,lighting,normal
+1007,Stairway dark at night,The staircase lights are off and students cannot see the steps after dark.,lighting,urgent
+1008,Exit path lighting failure,All lamps on the hostel exit path are out tonight.,lighting,urgent
+1009,Main corridor blackout,The corridor lights on the entire floor are not working.,lighting,urgent
+1010,Smoke from ceiling lamp,Smoke is coming out of the overhead light fixture.,lighting,critical
+1011,Sparking wall lamp,The wall lamp is sparking near the door.,lighting,critical
+1012,Burning smell from ballast,The lighting ballast smells burnt and is getting hot.,lighting,critical
+1013,Socket cover cracked,The plastic cover on the desk power outlet is cracked.,electrical,normal
+1014,Power point not working,The socket beside the study table has no power.,electrical,normal
+1015,Switch feels loose,The fan switch moves in its plate and needs tightening.,electrical,normal
+1016,Charger outlet intermittent,The wall plug stops supplying power sometimes.,electrical,normal
+1017,One room circuit tripped,The breaker for my room trips when the kettle starts.,electrical,normal
+1018,Generator test failed,The backup generator did not start during the scheduled test.,electrical,urgent
+1019,Whole hostel wing without power,The power supply is out in all rooms on this wing.,electrical,urgent
+1020,Lab power outage,The laboratory has no electricity for scheduled experiments.,electrical,urgent
+1021,Exposed live wire,A bare wire is hanging beside the washbasin.,electrical,critical
+1022,Electric shock at socket,I received an electric shock when touching the socket.,electrical,critical
+1023,Sparks from distribution panel,The main breaker panel is throwing sparks.,electrical,critical
+1024,Burning smell from switchboard,The switchboard is hot and has a burning smell.,electrical,critical
+1025,Tap dripping slowly,The bathroom tap drips even when fully closed.,plumbing,normal
+1026,Flush handle broken,The toilet flush handle has come loose.,plumbing,normal
+1027,Water cooler flow weak,The drinking water cooler gives a very slow stream.,plumbing,normal
+1028,Sink drain clogged,The washbasin empties slowly after use.,plumbing,normal
+1029,Pipe joint damp,A small amount of water is collecting below the pipe joint.,plumbing,normal
+1030,Shower head blocked,Only a few holes in the shower head release water.,plumbing,normal
+1031,No water in hostel,The taps on our floor have been dry since morning.,plumbing,urgent
+1032,Washroom flooding,Water is overflowing from the washroom into the corridor.,plumbing,urgent
+1033,Burst supply pipe,The main supply pipe has burst and water is spraying across the floor.,plumbing,urgent
+1034,Sewage backing up,Dirty water is rising through the ground floor toilet drain.,plumbing,urgent
+1035,Water near electrical panel,A leaking pipe is spraying water onto the live electrical panel.,plumbing,critical
+1036,Scalding water from tap,The cold tap is releasing scalding water and someone has been burned.,plumbing,critical
+1037,Room AC not cooling,The air conditioner in my room blows warm air.,hvac,normal
+1038,Ceiling fan rattling,The fan makes noise when it is set to high speed.,hvac,normal
+1039,AC remote unresponsive,The air conditioning unit does not react to the remote.,hvac,normal
+1040,Vent blocked,The study room vent has very little airflow.,hvac,normal
+1041,Heater thermostat broken,The heater does not follow the temperature setting.,hvac,normal
+1042,AC filter dirty,The filter on the split AC needs cleaning.,hvac,normal
+1043,Server room cooling down,The server room AC has failed and rack temperatures are climbing.,hvac,urgent
+1044,Clinic ventilation stopped,The clinic exhaust fan has stopped during patient hours.,hvac,urgent
+1045,Entire lecture hall overheating,The hall cooling system is down during an exam.,hvac,urgent
+1046,AC sparking,The air conditioner is sparking when it switches on.,hvac,critical
+1047,Smoke from fan motor,Smoke is coming out of the ceiling fan housing.,hvac,critical
+1048,Gas leak near heater,There is a gas leak near the heating unit.,hvac,critical
+1049,Handrail paint peeling,The stair railing paint has peeled away.,safety,normal
+1050,Fire extinguisher sign missing,The location sign above an extinguisher is missing.,safety,normal
+1051,Door closer needs adjustment,The exit door closes too slowly but remains usable.,safety,normal
+1052,First aid box needs refilling,The first aid box is missing some bandages.,safety,normal
+1053,Stair rail loose,The handrail on the main staircase moves when held.,safety,urgent
+1054,Cracked window above path,A high window pane has cracked above a busy walkway.,safety,urgent
+1055,Fire extinguisher empty,The extinguisher gauge is in the red and needs replacement.,safety,urgent
+1056,Emergency exit sign dark,The illuminated emergency exit sign has stopped working.,safety,urgent
+1057,Person trapped in lift,Passengers are trapped inside the elevator between floors.,safety,critical
+1058,Fire in storage room,Flames are visible inside the storage room.,safety,critical
+1059,Smoke in corridor,Heavy smoke is filling the hostel corridor.,safety,critical
+1060,Collapsed balcony railing,The balcony railing has collapsed and people can fall.,safety,critical
+1061,Desk drawer jammed,The drawer on a desk is stuck shut.,other,normal
+1062,Door handle loose,The classroom door handle needs tightening.,other,normal
+1063,Projector mount crooked,The projector bracket is not aligned with the screen.,other,normal
+1064,Chair leg broken,One chair has a broken leg and has been set aside.,other,normal
+1065,Window latch stuck,The window latch will not close properly.,other,normal
+1066,Notice board cover missing,The acrylic cover on the notice board is absent.,other,normal
+1067,Main entrance door jammed,The only entrance door to the building is stuck closed.,other,urgent
+1068,Ceiling tile falling,A ceiling tile is hanging over a crowded passage.,other,urgent
+1069,Glass panel shattered,The large door glass panel has shattered across the walkway.,other,urgent
+1070,Heavy cabinet tipping,The storage cabinet is tipping over toward occupied desks.,other,urgent
+1071,Person pinned under shelf,A fallen storage shelf has trapped someone underneath.,other,critical
+1072,Smoke from storeroom,There is smoke coming from behind the locked storeroom door.,other,critical
