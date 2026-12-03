@@ -1,8 +1,9 @@
-# CampusOps · Prototype 01
+# CampusOps — Campus Facility Management
 
-A working local prototype of the campus complaint and maintenance project. It implements the application foundation and a complete complaint service journey. All initial accounts, locations, equipment, and complaints are demonstration data.
 
-## Start the prototype
+CampusOps brings campus complaints, service assignments, repair verification, and preventive maintenance into one role-based workspace. This repository contains the version 1.0 academic submission, with a Django backend, React interface, persistent records, and automated verification.
+
+## Setup and launch
 
 Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demonstration data.
 
@@ -22,11 +23,11 @@ Open **http://127.0.0.1:8001** on the host computer. The server now binds to `0.
 
 If another device cannot connect, allow inbound TCP port 8001 in the host computer's firewall and check that both devices are on the same LAN. The development server is intended for a trusted local network only; use a proper production server, HTTPS, restricted `DJANGO_ALLOWED_HOSTS`, and authentication hardening before institutional deployment.
 
-For interface development, run `npm run dev` inside `frontend/` while Django runs on port 8001. Vite proxies `/api` to Django. Use the built interface on port 8001 for the Django configuration link; the Vite server only proxies the API. The local server exposes the demo to the same LAN, so use it only on a trusted network.
+For interface development, run `npm run dev` inside `frontend/` while Django runs on port 8001. Vite proxies `/api` to Django. Use the built interface on port 8001 for the Django configuration link; the Vite server only proxies the API. The local server exposes the application to the same LAN, so use it only on a trusted network.
 
-## Demonstration accounts
+## Evaluation accounts
 
-All newly seeded accounts use the password **`CampusOps@123`**. The login page fills credentials for the chosen demonstration role. This is a local demo setup, not a public deployment configuration.
+All newly seeded accounts use the password **`CampusOps@123`**. Enter the username and password on the sign-in screen. These accounts are supplied for assessment; institutional deployment requires managed accounts and unique credentials.
 
 | Username | Role | What to try |
 |---|---|---|
@@ -37,7 +38,7 @@ All newly seeded accounts use the password **`CampusOps@123`**. The login page f
 | `coordinator` | Coordinator | Review the campus queue and assign unowned work. |
 | `admin` | Administrator | Use the campus registry and `/admin/` configuration. |
 
-## First demonstration
+## Complaint workflow
 
 1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Hostel A / Room 214**. Equipment selection is optional; a JPEG/PNG photo is optional.
 2. Record the tracking number, then sign out and sign in as `engineer`.
@@ -45,12 +46,12 @@ All newly seeded accounts use the password **`CampusOps@123`**. The login page f
 4. Sign in as `student` again. Open the report and **Confirm resolution**, or choose **Issue still exists** and give a reopening reason.
 5. Review the activity timeline. Staff-only notes are hidden from reporters.
 
-To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. An issue in the **Other** category has no seeded owner and remains visible for coordinator assignment.
+For technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. An issue in the **Other** category has no seeded owner and remains visible for coordinator assignment.
 
-## What is implemented
+## Features
 
 - Session login/logout, CSRF protection, five role types, and server-side location/category permissions.
-- Responsive React overview, complaint lists with search/filters/pagination, task details, activity timeline, registry, and milestone view.
+- Responsive React overview, complaint lists with search/filters/pagination, task details, activity timeline, registry, maintenance management, and feature overview.
 - Persistent complaints, incidents, work orders, protected photographs, and action history.
 - Submission idempotency, legal state transitions, assignment validation, required repair summaries, and optimistic revision checks.
 - Acknowledgement, progress, waiting-for-parts, resolution, reporter verification, and reopening.
@@ -64,9 +65,9 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Checklist-based inspections with immutable snapshots, finding tracking, and direct repair work order generation.
 - Shared incident linking with atomic merge, circular reference prevention, and strict deadline/priority reconciliation.
 - Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
-- Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
+- Idempotent evaluation configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
-M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), and M4 (equipment history, maintenance, and incident linking) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
+M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), and M4 (equipment history, maintenance, and incident linking) are implemented. The implementation checklist and evidence are in [docs/milestones.md](docs/milestones.md).
 
 ## Provisional workflow policy
 
@@ -80,11 +81,11 @@ After a repair remains unverified for 72 hours, a coordinator/administrator may 
 python manage.py close_unverified --actor coordinator
 ```
 
-The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled in this milestone. A supervisor should review the provisional policy before institutional use.
+The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled by the supplied scripts. A supervisor should review the provisional policy before institutional use.
 
 ## Database options
 
-SQLite is the default so the prototype needs no database service. Set `DATABASE_URL` to use PostgreSQL without changing application code:
+SQLite is the default for self-contained local assessment. Set `DATABASE_URL` to use PostgreSQL without changing application code:
 
 ```bash
 export DATABASE_URL=postgresql://campusops:YOUR_PASSWORD@127.0.0.1:5432/campusops
@@ -123,10 +124,10 @@ frontend/src/              React application and responsive styles
 scripts/                   Startup and verification helpers
 deploy/ + compose.yaml     Development container configuration
 docs/                      API, role policies and milestone evidence
-deliverables/              Preserved plans, PDFs and diagrams; prototype status tracker
+deliverables/              Preserved plans, PDFs and diagrams; implementation status tracker
 data/                      Local database and protected uploads (ignored)
 ```
 
 Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), and the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md).
 
-Scheduled maintenance, shared-incident linking, recurrence analysis, period reporting, NLP, and institutional pilot hardening remain later work. No live or historical sensor data is required by the prototype.
+Period reporting/export, NLP classification, BMS integration, and institutional pilot evaluation are outside the submitted implementation. Scheduled maintenance, shared-incident linking, and recurrence analysis are implemented. CampusOps requires no live or historical sensor data.

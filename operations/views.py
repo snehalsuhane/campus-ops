@@ -3,7 +3,8 @@ import json
 from functools import wraps
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -45,7 +46,7 @@ def body(request):
 @require_http_methods(['GET'])
 def session(request):
     return JsonResponse({'user': person(request.user) if request.user.is_authenticated else None,
-                         'prototype': True})
+                         'version': '1.0.0'})
 
 
 @require_http_methods(['POST'])
@@ -90,17 +91,13 @@ def complaints(request):
         complaint, created = submit_complaint(request.user, data, request.headers.get('Idempotency-Key'), request.FILES.get('photo'))
         return JsonResponse({'complaint': summary(complaint)}, status=201 if created else 200)
     queryset = visible_complaints(request.user)
-    # Priority filter: resolve via PriorityDecision subquery since it's no longer a WorkOrder field.
     if request.GET.get('priority'):
-        p = request.GET['priority']
-        latest_pd_wos = (
-            PriorityDecision.objects
-            .order_by('work_order_id', '-created_at')
-            .distinct('work_order_id')
-            .filter(priority=p)
-            .values_list('work_order_id', flat=True)
-        )
-        queryset = queryset.filter(incident__work_order_id__in=latest_pd_wos)
+        latest_priority = PriorityDecision.objects.filter(
+            work_order__incident_id=OuterRef('incident_id'),
+        ).order_by('-created_at', '-pk').values('priority')[:1]
+        queryset = queryset.annotate(
+            effective_priority=Coalesce(Subquery(latest_priority), Value('normal')),
+        ).filter(effective_priority=request.GET['priority'])
     for key, field in [('state', 'incident__work_order__state'), ('category', 'category')]:
         if request.GET.get(key):
             queryset = queryset.filter(**{field: request.GET[key]})

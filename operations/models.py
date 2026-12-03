@@ -480,7 +480,7 @@ class MaintenanceFinding(models.Model):
         ('critical', 'Critical — repair immediately'),
     ]
     checklist_result = models.ForeignKey(ChecklistResult, on_delete=models.PROTECT,
-                                         related_name='findings')
+                                         related_name='maintenance_findings')
     description = models.TextField()
     severity = models.CharField(max_length=20, choices=SEVERITIES)
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.SET_NULL,

@@ -1,4 +1,4 @@
-# Prototype API and permissions
+# CampusOps API and permissions
 
 All responses are JSON except protected photo downloads. Mutations use session authentication and Django CSRF protection. Fetch `GET /api/session` to initialise the CSRF cookie; send it as `X-CSRFToken` on POST requests. No public media route exists.
 
@@ -15,7 +15,7 @@ All responses are JSON except protected photo downloads. Mutations use session a
 | `GET /api/attachments/{id}` | Photo accessible only through a permitted complaint. |
 | `GET /api/dashboard` | Counts and recent reports within the account's record scope. |
 
-The prototype deliberately uses a complaint-centred action endpoint. Future work-order/incident endpoints can call the same workflow service when maintenance and multiple-report incidents arrive. Existing response schemas are typed in the React application.
+Complaint actions use a complaint-centred endpoint. Maintenance inspections and shared-incident linking use separate endpoints backed by the same domain records. Existing response schemas are typed in the React application.
 
 Creation fields: title (5–160 characters), description (10–5,000), location ID, service category, optional asset ID, reported safety flag, and optional `photo`. A chosen asset must belong to the chosen location. Photos are decoded, restricted to JPEG/PNG and 20 megapixels / 5 MB, then re-encoded to JPEG to strip extraneous metadata. Idempotency is per account and hashes the normalised payload; changed payload with a reused key returns 409.
 
@@ -29,7 +29,7 @@ Creation fields: title (5–160 characters), description (10–5,000), location 
 | Coordinator | Complaints within configured scope | Assign; act within scope; explicitly apply no-response policy command. |
 | Administrator | All operational records; configuration | Assign/act; configure users/locations/assets/scopes/maps; explicit policy command. |
 
-Technical-work visibility for technicians requires both assignment and scope. Staff can also see complaints they personally submitted as reporting users; this does not grant technical actions outside their scope. Staff reporting outside their responsibility see only the reporter-safe timeline and can verify their own repairs. Parent-location scope extends to its descendants. Category-specific scopes do not include other categories. Staff-only notes never appear in reporter timelines. Staff cannot verify a repair on the reporter's behalf. Administrator access is explicit in the prototype profile; operational Django admin records are read-only to preserve workflow rules.
+Technical-work visibility for technicians requires both assignment and scope. Staff can also see complaints they personally submitted as reporting users; this does not grant technical actions outside their scope. Staff reporting outside their responsibility see only the reporter-safe timeline and can verify their own repairs. Parent-location scope extends to its descendants. Category-specific scopes do not include other categories. Staff-only notes never appear in reporter timelines. Staff cannot verify a repair on the reporter's behalf. Administrator access is explicit in the account profile; operational Django admin records are read-only to preserve workflow rules.
 
 ## Actions and concurrency
 
@@ -41,4 +41,4 @@ All actions require the current integer revision. PostgreSQL locks the work orde
 
 ## Limits
 
-Priority rules/deadlines and the 72-hour no-response policy are provisional. No model makes decisions; no notification or escalation is sent. SQLite supports the local demo and sequential acceptance checks; PostgreSQL is the verified concurrency target. Assignment directory names are available to engineers/coordinators/admin for workflow selection, while reporters and technicians receive no directory. Additional institutional identity integration, login throttling, and deployment hardening are later work.
+Priority rules/deadlines and the 72-hour no-response policy are provisional. Priority decisions use configurable rules. Notifications and escalation are processed through the automation commands; email delivery requires a configured backend. SQLite supports local assessment and sequential acceptance checks; PostgreSQL is the verified concurrency target. Assignment directory names are available to engineers/coordinators/admin for workflow selection, while reporters and technicians receive no directory. Additional institutional identity integration, login throttling, and deployment hardening are later work.

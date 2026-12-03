@@ -1,6 +1,21 @@
-# Prototype verification record
+# CampusOps verification record
 
-Verified on 10 October 2026 using Python 3.12 and Node.js 18 in the development workspace. The collaboration workflow targets Node.js 20 in CI and Docker.
+## Submission checks — 3 December 2026
+
+- Django system check: passed after resolving a conflicting maintenance-finding reverse accessor.
+- Migration drift: no changes detected after adding migration `0004_fix_maintenance_finding_relation`. The migration also reconciles the existing work-order state choices and index name with the models.
+- SQLite backend suite: 31 passed; 2 PostgreSQL-specific concurrency tests skipped.
+- TypeScript validation and Vite build: passed.
+- Typography: visible supporting text is at least 12px; desktop (1440px), tablet (1024px), and mobile (390px) browser checks passed without page overflow.
+- Complaint filters: Normal, Urgent, Critical, and combined priority/status/category filters returned HTTP 200 in browser checks. Regression tests cover latest priority decisions, reporter access, and the default Normal priority.
+- Chromium browser check: standard sign-in with empty credentials, authenticated feature overview, release wording, and sign-out passed. Desktop and 390px mobile layouts were captured and inspected; the login grid was corrected to prevent horizontal overflow.
+- Screenshots: `test-results/submission-login-desktop.png`, `submission-login-mobile.png`, `submission-about-desktop.png`, and `submission-about-mobile.png`.
+
+The results below are historical evidence; external services and institutional deployment were not revalidated for this submission update.
+
+## Historical baseline
+
+Historical baseline verified on 10 October 2026 using Python 3.12 and Node.js 18 in the development workspace. The collaboration workflow targets Node.js 20 in CI and Docker.
 
 - Django system check: passed; no issues.
 - Migration drift check: passed; no missing migrations.

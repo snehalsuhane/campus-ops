@@ -15,7 +15,7 @@ Browser
             └─ protected file storage
 ```
 
-The current runtime is one web process. A durable background worker, notification outbox, escalation scheduler, email delivery, maintenance scheduling, and report generation belong to later milestones. The high-level technical diagram is available as `deliverables/architecture.svg`; the authority-facing project view is `deliverables/project-overview.pdf`.
+The application runs a Django web process alongside separately invoked automation commands. The automation module provides a durable notification outbox, retryable email delivery, overdue escalation sweeps, and maintenance occurrence generation. Operators schedule these commands externally; the web process does not run them automatically. Period report generation is outside the submitted scope. The high-level technical diagram is available as `deliverables/architecture.svg`; the authority-facing project view is `deliverables/project-overview.pdf`.
 
 ## Module ownership
 
@@ -25,7 +25,7 @@ The current runtime is one web process. A durable background worker, notificatio
 | `operations/models.py` | Persistent domain model and database constraints. |
 | `operations/services.py` | Authorization, priority/routing, complaint creation, transitions, and policy closure. |
 | `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and protected downloads. |
-| `operations/management/commands/` | Idempotent demo seed and explicit no-response closure. |
+| `operations/management/commands/` | Idempotent evaluation seed and explicit no-response closure. |
 | `operations/tests.py` | Workflow, permissions, validation, attachment, and policy behavior. |
 | `operations/test_concurrency.py` | PostgreSQL-only simultaneous-request behavior. |
 | `frontend/src/` | Responsive role-based interface and styles. |
@@ -37,7 +37,7 @@ Creating a complaint opens an incident and one work order in a single transactio
 
 Every workflow mutation checks role, location/category scope, current state, and revision. The transition and its `ActionLog` commit together. Reporter-safe timelines exclude internal notes. Photographs are decoded, constrained, re-encoded, and served only after complaint-level authorization.
 
-The API and state-transition details are in `docs/api-and-permissions.md`. Implemented and pending milestones are in `docs/milestones.md`.
+The API and state-transition details are in `docs/api-and-permissions.md`. Implementation coverage and scope boundaries are in `docs/milestones.md`.
 
 ## Data and deployment boundaries
 

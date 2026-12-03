@@ -20,7 +20,6 @@ def login(page, username):
     page.get_by_label('Username', exact=True).fill(username)
     page.get_by_label('Password', exact=True).fill('CampusOps@123')
     page.get_by_role('button', name='Enter workspace').click()
-    expect(page.get_by_text('Demonstration workspace', exact=False)).to_be_visible()
     expect(page.locator('.stats-grid')).to_be_visible()
 
 
@@ -48,7 +47,7 @@ with sync_playwright() as p:
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(BASE)
-    expect(page.get_by_role('heading', name='A place for everyone.')).to_be_visible()
+    expect(page.get_by_role('heading', name='Welcome to CampusOps.')).to_be_visible()
     page.screenshot(path=str(OUTPUT / 'login-desktop.png'), full_page=True)
     login(page, 'student')
     title = 'Browser check: corridor light ' + datetime.now().strftime('%H%M%S')
@@ -117,7 +116,7 @@ with sync_playwright() as p:
     login(page, 'admin')
     page.get_by_role('button', name='Campus registry', exact=True).click()
     expect(page.get_by_role('link', name='Configure registry')).to_be_visible()
-    page.get_by_role('button', name='Prototype progress', exact=True).click()
+    page.get_by_role('button', name='About CampusOps', exact=True).click()
     expect(page.get_by_role('heading', name='A complete complaint journey')).to_be_visible()
     mobile = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     phone = mobile.new_page()
