@@ -1,8 +1,8 @@
-# CampusOps · Prototype 01
+# CampusOps — Campus Facility Management
 
-A working local prototype of the campus complaint and maintenance project. It implements the application foundation and a complete complaint service journey. Seeded accounts are demonstration data; the location catalog uses the campus buildings supplied for this project.
+CampusOps brings campus complaints, service assignments, repair verification, and preventive maintenance into one role-based workspace. This repository contains the version 1.0 academic submission, with a Django backend, React interface, persistent records, and automated verification.
 
-## Start the prototype
+## Setup and launch
 
 Use Python 3.12 and Node.js 20. Create or activate a virtual environment using your preferred tool, then run the setup script. The script installs development dependencies, builds the frontend, applies migrations, and loads demo accounts and the campus location catalog.
 
@@ -22,11 +22,11 @@ Open **http://127.0.0.1:8001** on the host computer. The server now binds to `0.
 
 If another device cannot connect, allow inbound TCP port 8001 in the host computer's firewall and check that both devices are on the same LAN. The development server is intended for a trusted local network only; use a proper production server, HTTPS, restricted `DJANGO_ALLOWED_HOSTS`, and authentication hardening before institutional deployment.
 
-For interface development, run `npm run dev` inside `frontend/` while Django runs on port 8001. Vite proxies `/api` to Django. Use the built interface on port 8001 for the Django configuration link; the Vite server only proxies the API. The local server exposes the demo to the same LAN, so use it only on a trusted network.
+For interface development, run `npm run dev` inside `frontend/` while Django runs on port 8001. Vite proxies `/api` to Django. Use the built interface on port 8001 for the Django configuration link; the Vite server only proxies the API. The local server exposes the application to the same LAN, so use it only on a trusted network.
 
-## Demonstration accounts
+## Evaluation accounts
 
-All newly seeded accounts use the password **`CampusOps@123`**. The login page fills credentials for the chosen demonstration role. This is a local demo setup, not a public deployment configuration.
+All newly seeded accounts use the password **`CampusOps@123`**. Enter the username and password on the sign-in screen. These accounts are supplied for assessment; institutional deployment requires managed accounts and unique credentials.
 
 | Username | Role | What to try |
 |---|---|---|
@@ -37,7 +37,7 @@ All newly seeded accounts use the password **`CampusOps@123`**. The login page f
 | `coordinator` | Coordinator | Review the campus queue and assign unowned work. |
 | `admin` | Administrator | Use the campus registry and `/admin/` configuration. |
 
-## First demonstration
+## Complaint workflow
 
 1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Type the exact room or landmark, or select a known internal location if listed. Equipment selection and a JPEG/PNG photo are optional.
 2. Record the tracking number, then sign out and sign in as `coordinator`. Open the unassigned report and assign it to `engineer`.
@@ -47,10 +47,10 @@ All newly seeded accounts use the password **`CampusOps@123`**. The login page f
 
 To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. No service-category owner is seeded; new reports remain visible for coordinator assignment until a real category-to-team roster is configured. Old demo locations are hidden from new intake but remain attached to historical complaints.
 
-## What is implemented
+## Features
 
 - Session login/logout, CSRF protection, five role types, and server-side location/category permissions.
-- Responsive React overview, complaint lists with search/filters/pagination, task details, activity timeline, registry, and milestone view.
+- Responsive React overview, complaint lists with search/filters/pagination, task details, activity timeline, registry, maintenance management, and feature overview.
 - Persistent complaints, incidents, work orders, protected photographs, and action history.
 - Submission idempotency, legal state transitions, assignment validation, required repair summaries, and optimistic revision checks.
 - Acknowledgement, progress, waiting-for-parts, resolution, reporter verification, and reopening.
@@ -85,6 +85,8 @@ After a repair remains unverified for 72 hours, a coordinator/administrator may 
 python manage.py close_unverified --actor coordinator
 ```
 
+The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled by the supplied scripts. A supervisor should review the provisional policy before institutional use.
+
 To generate an auditable period report or raw data export via CLI:
 
 ```bash
@@ -100,11 +102,9 @@ python manage.py evaluate_nlp
 python manage.py evaluate_nlp --json
 ```
 
-The command records policy closure in the timeline and permits later reopening. It is repeatable and scoped to the chosen staff account. It is **not** automatically scheduled in this milestone. A supervisor should review the provisional policy before institutional use.
-
 ## Database options
 
-SQLite is the default so the prototype needs no database service. Set `DATABASE_URL` to use PostgreSQL without changing application code:
+SQLite is the default for self-contained local assessment. Set `DATABASE_URL` to use PostgreSQL without changing application code:
 
 ```bash
 export DATABASE_URL=postgresql://campusops:YOUR_PASSWORD@127.0.0.1:5432/campusops
@@ -181,3 +181,7 @@ data/                      Local database, exports, backups, and protected uploa
 Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), the pending usability study protocol is in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the final BTP evaluation and demonstration guide is in [docs/final-release-and-btp-evaluation.md](docs/final-release-and-btp-evaluation.md).
 
 The core software milestones are implemented. Staging deployment, live campus policy approval, and the supervised pilot still require evidence in the target environment. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are out of scope.
+
+## Android app over local Wi-Fi
+
+Install [CampusOps-Android.apk](deliverables/android/CampusOps-Android.apk) on an Android 8.0+ phone. Keep the phone and laptop on the same Wi-Fi, run `bash scripts/start-mobile.sh`, and enter the laptop address in the app's **Server** setting. The laptop provides the application and database; no public hosting is required. See the [Android installation guide](deliverables/android/README.md) for installation, connection troubleshooting, and rebuild instructions.

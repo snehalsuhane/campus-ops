@@ -28,3 +28,7 @@ a plan changes so the two versions remain consistent.
 
 Use the baseline to read the original plan and the status tracker for ongoing
 team updates. Update the status tracker as milestones are completed.
+
+## Submission reference
+
+The application and current scope are documented in the root README and `docs/`. The plans, diagrams, PDFs, and backlog files in this directory are retained planning records; their staged milestones and future work describe the original plan rather than the current application release. See `docs/milestones.md` for implemented features and scope boundaries.

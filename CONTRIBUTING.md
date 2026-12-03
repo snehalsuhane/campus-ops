@@ -1,6 +1,6 @@
 # Contributing to CampusOps
 
-CampusOps is currently a prototype. Changes should preserve the complete complaint journey and the role boundaries documented in `docs/api-and-permissions.md`.
+CampusOps is a campus facility management application. Changes should preserve the complete complaint journey and the role boundaries documented in `docs/api-and-permissions.md`.
 
 ## Local setup
 
@@ -37,7 +37,7 @@ Do not commit generated `frontend/dist`, `node_modules`, `data`, `test-results`,
 - Keep reports submitted by different people distinct, even when they later share an incident.
 - Treat priority and deadlines as provisional until facility authorities approve them.
 - Do not claim that a notification was received merely because delivery was attempted.
-- Do not add sensor, energy, or predictive-maintenance features to the current milestone without revising the project scope.
+- Do not add sensor, energy, or predictive-maintenance features to the submitted scope without revising the project scope.
 
 ## Tests
 
@@ -58,4 +58,4 @@ The browser suite writes ignored screenshots and creates clearly labelled demons
 
 Copy values from `.env.example` into your shell or environment manager; Django does not load `.env` automatically. Never commit secrets. Use `python manage.py makemigrations operations` for intentional model changes and inspect generated migrations before committing them.
 
-Production deployment is outside the current milestone. Before public or institutional deployment, replace the development server, disable debug mode, restrict allowed hosts, configure HTTPS and secure secrets, add login throttling/identity integration, and complete backup/restore and notification-worker validation.
+Production deployment is outside the submitted scope. Before public or institutional deployment, replace the development server, disable debug mode, restrict allowed hosts, configure HTTPS and secure secrets, add login throttling/identity integration, and complete backup/restore and notification-worker validation.

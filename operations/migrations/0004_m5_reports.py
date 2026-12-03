@@ -3,6 +3,7 @@
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
+from operations.migration_operations import RenameSharedIndex
 
 
 class Migration(migrations.Migration):
@@ -32,7 +33,7 @@ class Migration(migrations.Migration):
                 'ordering': ['-created_at'],
             },
         ),
-        migrations.RenameIndex(
+        RenameSharedIndex(
             model_name='workorder',
             new_name='operations__asset_i_086a23_idx',
             old_name='operations__asset_id_state_idx',

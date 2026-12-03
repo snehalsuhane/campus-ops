@@ -298,6 +298,30 @@ class WorkflowTests(TestCase):
         token = client.cookies['csrftoken'].value
         self.assertEqual(client.post('/api/login', data, content_type='application/json', HTTP_X_CSRFTOKEN=token).status_code, 200)
 
+    def test_priority_filter_uses_latest_decision_and_combines_filters(self):
+        complaint = self.record()
+        order = complaint.incident.work_order
+        PriorityDecision.objects.create(
+            work_order=order, priority='urgent', source='engineer',
+            actor=self.users['engineer'], reason='Service requires urgent attention.',
+        )
+        for priority, expected in [('normal', 0), ('urgent', 1), ('critical', 0)]:
+            with self.subTest(priority=priority):
+                response = self.client.get('/api/complaints', {
+                    'priority': priority, 'state': order.state, 'category': 'lighting',
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['count'], expected)
+        self.client.force_login(self.users['other_reporter'])
+        self.assertEqual(self.client.get('/api/complaints', {'priority': 'urgent'}).json()['count'], 0)
+
+    def test_normal_priority_filter_matches_fallback_without_decisions(self):
+        complaint = self.record()
+        PriorityDecision.objects.filter(work_order=complaint.incident.work_order).delete()
+        response = self.client.get('/api/complaints', {'priority': 'normal'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 1)
+
     def test_filters_and_pagination(self):
         self.create()
         self.create('second-report', category='other')
@@ -1168,8 +1192,3 @@ class HardeningAndResilienceTests(TestCase):
                 'action': 'acknowledge', 'revision': wo.revision, 'note': 'Unauthorized ack',
             })
         self.assertEqual(ctx.exception.status, 403)
-
-
-
-
-

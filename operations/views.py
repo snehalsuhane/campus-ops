@@ -6,7 +6,8 @@ from functools import wraps
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.core.paginator import Paginator
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -50,6 +51,7 @@ def body(request):
 @require_http_methods(['GET'])
 def session(request):
     return JsonResponse({'user': person(request.user) if request.user.is_authenticated else None,
+                         'version': '1.0.0',
                          'prototype': settings.DEBUG or os.environ.get('CAMPUSOPS_SEED_DEMO') == '1'})
 
 
@@ -111,13 +113,13 @@ def complaints(request):
         queryset = queryset.exclude(incident__work_order__state__in=['resolved', 'closed'])
     elif queue:
         raise ApiError('Unknown staff queue.')
-    # Priority filter: resolve via PriorityDecision subquery since it's no longer a WorkOrder field.
     if request.GET.get('priority'):
-        p = request.GET['priority']
-        latest_priority = Subquery(PriorityDecision.objects.filter(
-            work_order=OuterRef('incident__work_order')
-        ).order_by('-created_at', '-id').values('priority')[:1])
-        queryset = queryset.annotate(latest_priority=latest_priority).filter(latest_priority=p)
+        latest_priority = PriorityDecision.objects.filter(
+            work_order__incident_id=OuterRef('incident_id'),
+        ).order_by('-created_at', '-pk').values('priority')[:1]
+        queryset = queryset.annotate(
+            effective_priority=Coalesce(Subquery(latest_priority), Value('normal')),
+        ).filter(effective_priority=request.GET['priority'])
     for key, field in [('state', 'incident__work_order__state'), ('category', 'category')]:
         if request.GET.get(key):
             queryset = queryset.filter(**{field: request.GET[key]})
@@ -286,6 +288,35 @@ def notifications_unread_count(request):
     """Lightweight endpoint for the notification bell badge."""
     count = Notification.objects.filter(recipient=request.user, read=False).count()
     return JsonResponse({'unread_count': count})
+
+
+@api
+@require_http_methods(['GET'])
+def mobile_notifications(request):
+    """Ordered, account-scoped cursor feed for the native LAN listener.
+
+    The first connection establishes a baseline rather than replaying all
+    historical alerts. Persisted cursors catch up across network outages.
+    """
+    qs = Notification.objects.filter(recipient=request.user)
+    after = request.GET.get('after')
+    account_id = request.GET.get('account_id')
+    if after is None or account_id != str(request.user.pk):
+        latest = qs.order_by('-pk').values_list('pk', flat=True).first() or 0
+        return JsonResponse({'user_id': request.user.pk, 'cursor': latest, 'results': []})
+    try:
+        after = int(after)
+        if after < 0 or after > 2**63 - 1:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise ApiError('Use a non-negative notification cursor.')
+    rows = list(qs.filter(pk__gt=after).order_by('pk')[:100])
+    return JsonResponse({
+        'user_id': request.user.pk,
+        'cursor': rows[-1].pk if rows else after,
+        'results': [{'id': n.pk, 'event_type': n.event_type, 'message': n.message,
+                     'read': n.read, 'complaint_ref': n.complaint_ref} for n in rows],
+    })
 
 
 @api
@@ -679,4 +710,3 @@ def reports_download(request, run_id):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, no-cache, no-store, must-revalidate'
     return response
-

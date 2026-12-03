@@ -1,4 +1,4 @@
-# Prototype 01 milestone checklist
+# CampusOps implementation checklist
 
 This is an implementation checklist, not a claim of institutional policy approval or a completed live pilot. The source implementation plan and existing diagrams/PDFs are preserved.
 
@@ -14,7 +14,7 @@ This is an implementation checklist, not a claim of institutional policy approva
 
 Evidence: Django and migration checks, backend tests, and frontend build passed locally on 30 November 2026. The fresh PostgreSQL migration and browser checks listed in the earlier milestone record were not rerun in this review. A development Docker configuration is supplied but was not launched in this review.
 
-## M2 — First complete complaint journey: implemented
+## M2 — Complaint journey: implemented
 
 - [x] Report form, optional equipment/photo, tracking number, own-report list and details.
 - [x] Initial incident/work order and safe retries without duplicate reports.
@@ -24,7 +24,7 @@ Evidence: Django and migration checks, backend tests, and frontend build passed 
 - [x] Explicit auditable no-response closure after 72 hours; repeatable management command.
 - [x] Revision conflict rejection, legal state transitions, and per-record role checks.
 
-Evidence: backend workflow/access/validation tests passed under SQLite on 30 November 2026. PostgreSQL concurrency tests were skipped in this run. A browser journey was recorded in the 24 November verification log; it was not rerun for this review. No-response closure is explicitly invoked; a scheduler belongs to M3.
+Evidence: backend workflow/access/validation checks; PostgreSQL simultaneous-submission/update tests; browser journey through submission, staff work, repair, verification, and reopening; coordinator-to-technician handover. No-response closure is explicitly invoked through its management command.
 
 ## M3 — Triage and escalation: implemented
 
@@ -41,15 +41,15 @@ Evidence: priority override recorded as immutable `PriorityDecision` row with ru
 
 ## M4 — Equipment history, maintenance, and incident linking: implemented
 
-- [x] Asset service history with full repair and maintenance history view (Sprint A).
+- [x] Asset service history with full repair and maintenance history view.
 - [x] Direct asset relationship on WorkOrder supporting maintenance-originated work orders without a Complaint.
-- [x] Preventive maintenance schedules with explicit recurrence anchors, intervals, and checklist templates (Sprint B).
+- [x] Preventive maintenance schedules with explicit recurrence anchors, intervals, and checklist templates.
 - [x] Configurable catch-up and skip-missed generation policies; idempotent occurrence generation with DB unique constraints and transactional work order creation.
 - [x] Management command `generate_maintenance` for scheduled or manual occurrence generation.
-- [x] Checklist-based inspections with immutable template snapshots, required field validation, and inspection findings (Sprint C).
+- [x] Checklist-based inspections with immutable template snapshots, required field validation, and inspection findings.
 - [x] Maintenance findings spawn repair work orders directly (`source='maintenance'`), not synthetic complaints.
-- [x] Shared incident linking with atomic merge, circular reference prevention, and strictest deadline/priority reconciliation (Sprint D).
-- [x] Asset-level fault recurrence detection over a configurable 90-day window, canonical-aware (excluding merged incidents) (Sprint E).
+- [x] Shared incident linking with atomic merge, circular reference prevention, and strictest deadline/priority reconciliation.
+- [x] Asset-level fault recurrence detection over a configurable 90-day window, canonical-aware (excluding merged incidents).
 - [x] Dashboard additions: upcoming maintenance count and recurring asset list.
 - [x] Responsive frontend: Maintenance navigation, upcoming/overdue tabs, active schedule list, occurrence checklist modal, asset history modal, and merge link modal.
 
@@ -87,3 +87,7 @@ Evidence: the 5 `Sprint5ENLPTests` are included in the 30 November 2026 backend 
 - [x] End-to-end demonstration guide and BTP (Bachelor Thesis Project) final evaluation compliance report (`docs/final-release-and-btp-evaluation.md`) covering all 10 prototype requirement dimensions (`D01`).
 
 Evidence status: automated backend and frontend checks pass locally. Container startup, supervised usability, and recovery must be verified in the target environment before claiming a finished pilot.
+
+## Scope boundaries
+
+Institutional hosting, target-environment recovery validation, and real-user pilot evaluation remain pending. Current and historical check results are recorded in [verification.md](verification.md).

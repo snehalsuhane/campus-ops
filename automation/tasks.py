@@ -59,7 +59,7 @@ def _next_retry_delay(attempts: int) -> int:
 # Sprint B/C: Outbox processor
 # ---------------------------------------------------------------------------
 
-def process_outbox(batch_size: int = 50) -> dict:
+def process_outbox(batch_size: int = 50, channels=None) -> dict:
     """Process pending outbox rows and attempt delivery.
 
     Returns a dict with counts: {'processed': N, 'sent': N, 'failed': N}.
@@ -75,11 +75,12 @@ def process_outbox(batch_size: int = 50) -> dict:
     now = timezone.now()
     counts = {'processed': 0, 'sent': 0, 'failed': 0}
 
-    pending_ids = list(
-        NotificationOutbox.objects
-        .filter(status__in=['pending', 'failed'], next_retry_at__lte=now)
-        .values_list('id', flat=True)[:batch_size]
+    pending = NotificationOutbox.objects.filter(
+        status__in=['pending', 'failed'], next_retry_at__lte=now,
     )
+    if channels is not None:
+        pending = pending.filter(channel__in=channels)
+    pending_ids = list(pending.order_by('pk').values_list('id', flat=True)[:batch_size])
 
     for item_id in pending_ids:
         counts['processed'] += 1
@@ -140,16 +141,15 @@ def _deliver_inapp(item: NotificationOutbox) -> None:
     payload = item.payload or {}
     message = _build_inapp_message(item.event_type, payload)
     Notification.objects.get_or_create(
-        # Idempotency: same outbox event_key → same notification.
-        # We use a composite field derived from event_key to prevent duplicates.
-        recipient=item.recipient,
-        event_type=item.event_type,
-        complaint_ref=payload.get('complaint_ref', ''),
+        source_outbox=item,
         defaults={
+            'recipient': item.recipient,
+            'event_type': item.event_type,
+            'complaint_ref': payload.get('complaint_ref', ''),
             'work_order': item.work_order,
             'message': message,
             'read': False,
-        }
+        },
     )
 
 
@@ -160,6 +160,9 @@ def _build_inapp_message(event_type: str, payload: dict) -> str:
         'WORK_ORDER_ASSIGNED': f'You have been assigned complaint {ref}: {title}',
         'WORK_ORDER_REOPENED': f'Complaint {ref} has been reopened by the reporter.',
         'RESOLUTION_REQUESTED': f'Please verify that complaint {ref} is resolved.',
+        'WORK_ORDER_UPDATED': f'Complaint {ref} has a new service update: {title}',
+        'REPAIR_VERIFIED': f'The reporter confirmed the repair for complaint {ref}.',
+        'STAFF_NOTE_ADDED': f'A staff update was added to complaint {ref}.',
         'CRITICAL_ALERT': f'CRITICAL complaint registered: {ref} — {title}',
         'ACK_ESCALATION': f'Escalation: complaint {ref} has not been acknowledged. Immediate action required.',
         'RESOLUTION_ESCALATION': f'Escalation: complaint {ref} is overdue for resolution.',
@@ -283,7 +286,7 @@ def _fire_escalation(order: WorkOrder, threshold_type: str, level: int, now) -> 
 
         _queue_event_for_recipients(
             order, event_type, contacts, ['inapp', 'email'],
-            payload={'complaint_ref': complaint_ref, 'title': title},
+            payload={'complaint_ref': complaint_ref, 'title': title, 'event_id': event_key},
             complaint_ref=complaint_ref,
             is_critical=True,
         )

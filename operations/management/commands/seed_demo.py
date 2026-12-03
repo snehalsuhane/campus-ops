@@ -13,7 +13,7 @@ class Command(BaseCommand):
                     ('engineer', 'Priya', 'Menon', 'engineer', 'Facilities engineer'),
                     ('technician', 'Ravi', 'Kumar', 'technician', 'Maintenance technician'),
                     ('coordinator', 'Ananya', 'Iyer', 'coordinator', 'Facility coordinator'),
-                    ('admin', 'Campus', 'Administrator', 'administrator', 'Prototype administrator')]
+                    ('admin', 'Campus', 'Administrator', 'administrator', 'Campus administrator')]
         users = {}
         for username, first, last, user_role, designation in accounts:
             user, created = get_user_model().objects.get_or_create(username=username,

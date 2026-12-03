@@ -52,3 +52,7 @@ The API and state-transition details are in `docs/api-and-permissions.md`. Imple
 The repository contains demonstration seed definitions, never the generated local database. `data/`, uploads, exports, backups, screenshots, compiled assets, and dependencies are reproducible and ignored.
 
 The multi-stage Docker image uses a Node build stage and a Python runtime stage. Local development can run with SQLite zero-configuration (`./scripts/start.sh`) or development Docker Compose on port 8001 (`compose.yaml`). Staging deployment runs an isolated PostgreSQL 16 Alpine container, Django web application, and background automation worker with health checks (`deploy/docker-compose.staging.yml`). Operational runbooks, database migration guidelines, and disaster recovery procedures are documented in `docs/staging-and-runbook.md`.
+
+## Android LAN client
+
+The native Android wrapper and background notification service connect to the same Django application over local Wi-Fi. `scripts/start-mobile.sh` runs the local server and an in-app-only outbox worker; staging uses `automation/worker.py`. The account-scoped cursor feed preserves notification identity across retries, and notification taps open the corresponding complaint in the web interface. Installation and runtime limitations are documented in `deliverables/android/README.md`.
