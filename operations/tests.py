@@ -207,24 +207,53 @@ class WorkflowTests(TestCase):
         self.client.force_login(self.users['coordinator'])
         self.assertEqual(self.client.get('/api/dashboard').json()['unassigned'], 1)
 
-    def test_reported_safety_requires_urgent_review_without_automatic_critical_priority(self):
+    def test_legacy_safety_flag_does_not_control_priority(self):
         data = self.create(safety_concern=True).json()['complaint']
-        self.assertEqual(data['priority'], 'urgent')
-        self.assertIn('safety', data['priority_reason'])
+        self.assertEqual(data['priority'], 'normal')
+        self.assertFalse(Complaint.objects.get(pk=data['id']).safety_concern)
 
     def test_explicit_hazard_remains_critical(self):
-        data = self.create(title='Sparking AC unit', description='The AC unit is sparking and needs immediate attention.', safety_concern=True).json()['complaint']
+        with patch('operations.services.timezone.now', return_value=timezone.now()):
+            data = self.create(title='Sparking AC unit', description='The AC unit is sparking and needs immediate attention.').json()['complaint']
         self.assertEqual(data['priority'], 'critical')
+        order = WorkOrder.objects.get(incident_id=data['incident_id'])
+        self.assertEqual(order.acknowledgement_due - order.incident.created_at, timedelta(minutes=15))
+        self.assertEqual(order.resolution_due - order.incident.created_at, timedelta(hours=4))
+        self.assertTrue(NotificationOutbox.objects.filter(work_order=order, event_type='CRITICAL_ALERT').exists())
 
-    def test_nlp_suggestion_is_saved_without_changing_rule_priority(self):
+    def test_nlp_priority_controls_decision_and_deadlines(self):
         from unittest.mock import patch
         suggestion = {'model_version': 'test-model', 'category': 'hvac', 'category_confidence': 0.7,
-                      'priority': 'normal', 'priority_confidence': 0.6, 'needs_review': True}
-        with patch('operations.nlp_live.suggest', return_value=suggestion):
-            data = self.create(safety_concern=True).json()['complaint']
+                      'category_source': 'ml_model', 'priority': 'urgent', 'priority_source': 'ml_model',
+                      'priority_confidence': 0.85, 'needs_review': True}
+        with patch('operations.nlp_live.suggest', return_value=suggestion), patch(
+            'operations.services.timezone.now', return_value=timezone.now()
+        ):
+            data = self.create().json()['complaint']
         self.assertEqual(data['priority'], 'urgent')
         self.assertEqual(data['nlp_suggestion'], suggestion)
         self.assertEqual(Complaint.objects.get(pk=data['id']).nlp_suggestion, suggestion)
+        order = WorkOrder.objects.get(incident_id=data['incident_id'])
+        self.assertEqual(order.priority_decisions.first().rule_id, 'nlp-ml_model')
+        self.assertEqual(order.acknowledgement_due - order.incident.created_at, timedelta(hours=2))
+        self.assertEqual(order.resolution_due - order.incident.created_at, timedelta(hours=24))
+
+    def test_nlp_failure_is_retryable_without_partial_records(self):
+        with patch('operations.nlp_live.suggest', return_value=None):
+            self.assertEqual(self.create().status_code, 503)
+        self.assertFalse(Complaint.objects.exists())
+        self.assertFalse(Incident.objects.exists())
+        self.assertFalse(NotificationOutbox.objects.exists())
+        self.assertEqual(self.create().status_code, 201)
+
+    def test_retry_does_not_reclassify_or_duplicate_alerts(self):
+        data = self.create(title='Smoke from socket', description='Smoke is pouring from the wall socket.').json()['complaint']
+        count = NotificationOutbox.objects.count()
+        with patch('operations.nlp_live.suggest', side_effect=AssertionError('Retry must use stored triage')):
+            retry = self.create(title='Smoke from socket', description='Smoke is pouring from the wall socket.', safety_concern=True)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json()['complaint']['id'], data['id'])
+        self.assertEqual(NotificationOutbox.objects.count(), count)
 
     def test_photo_scope_and_validation(self):
         stream = io.BytesIO()

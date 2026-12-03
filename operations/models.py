@@ -117,6 +117,7 @@ class Complaint(models.Model):
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.PROTECT)
     equipment_detail = models.CharField(max_length=240, blank=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
+    # Legacy reports only; new intake derives priority from text and ignores this flag.
     safety_concern = models.BooleanField(default=False)
     nlp_suggestion = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -71,7 +71,7 @@ Evidence: checked-in migration `0004_m5_reports.py`; 69 backend tests run on 30 
 - [x] Incident-aware dataset splitting (`incident_aware_split` in `operations/classifier.py`) guaranteeing zero train-test leakage for merged/duplicate complaints.
 - [x] Pure-Python TF-IDF vectorizer and Centroid / Softmax linear text classifier (`TextClassifier`).
 - [x] Deterministic M3 explainable rule baseline (`RuleBaselineClassifier`).
-- [x] Evaluation-only hybrid triage gate (`HybridTriageGate`) with deterministic safety keyword overrides and confidence gating ($\tau = 0.80$). Live complaint intake currently uses the rule-based policy; no AI suggestion is shown in the UI.
+- [x] Hybrid triage evaluation gate (`HybridTriageGate`) plus live NLP intake (`nlp_live.py`) with contextual domain rules and confidence gating ($\tau = 0.80$). Live NLP priority sets initial deadlines and critical alerts; staff can inspect the versioned assessment and override with an audited reason.
 - [x] Evaluation management command `python manage.py evaluate_nlp` producing comparative Macro-F1, Critical Recall, and confusion matrix reports.
 
 Evidence: the 5 `Sprint5ENLPTests` are included in the 30 November 2026 backend run. The `evaluate_nlp` command was not rerun in this review; its default evaluation includes curated example complaints, so its metrics are not campus pilot results.

@@ -21,7 +21,7 @@
 | Priority, notification, escalation | `operations/services.py`, `automation/tasks.py`, backend tests | Emergency and SLA values are provisional until approved by facilities staff. |
 | Maintenance and asset history | Backend tests, maintenance UI | Needs observed field use and a real asset/schedule register. |
 | Reports and exports | Backend tests, `docs/m5-reporting-and-intelligence.md` | KPI interpretation needs sign-off from management. |
-| NLP classifier | `operations/classifier.py`, `evaluate_nlp` command | Evaluation code exists; the UI currently uses deterministic priority rules and does not expose a live AI triage suggestion. |
+| NLP classifier | `operations/classifier.py`, `evaluate_nlp` command | Live hybrid NLP intake sets priority, deadlines and critical alerts; staff see the versioned assessment. Incident-separated development evaluation is provided; campus accuracy remains unvalidated. |
 | Staging and recovery | Compose configuration, deployment check, backup/restore scripts | Container startup, external HTTPS, SMTP, and restore drill need to be verified in the target environment. |
 | Usability | `docs/pilot-and-usability-study.md` | No verified participant records or SUS responses were available in this review. |
 

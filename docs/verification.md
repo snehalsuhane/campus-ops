@@ -1,5 +1,16 @@
 # CampusOps verification record
 
+## NLP-only intake cleanup — 4 December 2026
+
+- Confirmed the reporter safety checkbox is absent and removed the legacy safety flag from the current API response and frontend type. New reports ignore old-client flag values; historical database values remain intact.
+- Live NLP priority sets the initial decision, deadlines and critical alert outbox events. Staff detail now describes the stored NLP result as the intake assessment and identifies rule, model and low-confidence fallback sources correctly. Human overrides remain audited.
+- Fixed substring category matches, negated hazard lists and maintenance names such as fire extinguishers/smoke detectors. Added contextual urgent-service and immediate-hazard cases. Both live and evaluation rule paths use the same contextual matcher.
+- Corrected curated incident 137 (failed emergency-exit guidance lighting) from Normal to Urgent to match the equivalent synthetic priority policy. Category labels remain illustrative and sometimes ambiguous.
+- Added 25 text regression cases plus workflow checks for NLP-set deadlines, automatic critical alerts without a flag, ignored legacy flags, missing-model fallback, retry idempotency and atomic NLP failure. Full SQLite suite: 89 tests, 87 passed and 2 PostgreSQL-only tests skipped. Django system/migration checks, TypeScript validation and Vite build passed.
+- Chromium acceptance passed against an isolated temporary SQLite database on localhost: reporter submission, removed checkbox, staff NLP assessment, assignment, progress/private notes, resolution, verification, reopening, technician handover, administrator views and 390px mobile layout. `CAMPUSOPS_CHROMIUM_EXECUTABLE` supports the installed browser revision.
+- Retrained local model `hybrid-tfidf-logreg-2a6d6f790484-v2` on 116 development examples. Incident-separated split: 87 training / 29 holdout reports. Live hybrid category accuracy 93.1%, macro-F1 0.905; priority accuracy and macro-F1 100%; critical recall 100% (8/8). All 29 assessments carried a staff review indicator. Individual predictions: ignored local `data/nlp_holdout_results.csv`.
+- These development holdout examples were inspected while tuning rules, so the scores are regression evidence, not an independent estimate of campus accuracy. No new PostgreSQL, external email delivery or real campus pilot validation was performed.
+
 ## PR #3 merge verification — 3 December 2026
 
 Merged original-repository main `eeedd852` into fork main `0fff148`, retaining both histories. The shared ancestor is `ec105f3`: upstream changes run through 30 November and the fork's submission/Android changes are dated 3 December. Conflicts were resolved by combining the features rather than selecting a branch wholesale.

@@ -1,6 +1,6 @@
 # Milestone 5: Reconciled Operational Metrics, Management Reports, and Complaint Intelligence
 
-This document describes the reporting implementation and the evaluation-only NLP extension. Numerical NLP results below come from the command's curated example complaints; they are not a campus pilot or a validated operational dataset.
+This document describes the reporting implementation and the reporting-era NLP evaluation extension, alongside the current live NLP intake. Numerical NLP results below come from the command's curated example complaints; they are not a campus pilot or a validated operational dataset.
 
 ---
 
@@ -10,7 +10,7 @@ Milestone 5 transforms operational records collected by CampusOps into auditable
 
 1. **Reporting Integrity**: Separates raw student complaint volume from underlying canonical incidents to prevent duplicate reporting from inflating outage counts.
 2. **Defensible Service-Level Metrics**: Implements mathematically unambiguous definitions for acknowledgement medians, resolution medians (strictly excluding pending cases), and SLA compliance rates.
-3. **Evaluation-only triage comparison**: Compares a text classifier with a rule baseline and a keyword override. The live complaint workflow uses the rule-based priority policy.
+3. **Evaluation-only triage comparison**: Compares a text classifier with a rule baseline and a keyword override. The live complaint workflow now uses the separate hybrid NLP pipeline in `operations/nlp_live.py` to set initial priority, deadlines and critical alerts; see `docs/api-and-permissions.md`.
 
 ---
 

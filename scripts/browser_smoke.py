@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'test-results'
 OUTPUT.mkdir(exist_ok=True)
 BASE = os.environ.get('CAMPUSOPS_URL', 'http://127.0.0.1:8001')
+CHROMIUM_EXECUTABLE = os.environ.get('CAMPUSOPS_CHROMIUM_EXECUTABLE')
 
 
 def login(page, username):
@@ -25,7 +26,7 @@ def login(page, username):
 
 if '--inspect-mobile' in sys.argv:
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
+        browser = p.chromium.launch(headless=True, args=['--no-sandbox'], executable_path=CHROMIUM_EXECUTABLE)
         context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
         phone = context.new_page()
         login(phone, 'student')
@@ -41,7 +42,7 @@ if '--inspect-mobile' in sys.argv:
     sys.exit(0)
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, args=['--no-sandbox'], executable_path=CHROMIUM_EXECUTABLE)
     context = browser.new_context(viewport={'width': 1440, 'height': 1050}, locale='en-IN')
     page = context.new_page()
     errors = []
@@ -53,6 +54,7 @@ with sync_playwright() as p:
     title = 'Browser check: corridor light ' + datetime.now().strftime('%H%M%S')
     page.get_by_role('button', name='New complaint', exact=True).click()
     dialog = page.get_by_role('dialog')
+    expect(dialog.get_by_text('There may be a safety concern', exact=False)).to_have_count(0)
     dialog.get_by_label('What needs attention?').fill(title)
     dialog.get_by_label('Building or area').select_option(label='Engineering Department 1 (ED1)')
     dialog.get_by_label('Room, department, road or nearby landmark').fill('CSE office, second floor')
@@ -60,13 +62,15 @@ with sync_playwright() as p:
     dialog.get_by_label('A little more detail').fill('The ceiling light is not turning on. Please inspect the fitting.')
     dialog.get_by_role('button', name='Submit complaint').click()
     expect(page.get_by_role('dialog').get_by_role('heading', name=title)).to_be_visible()
-    expect(page.get_by_role('dialog').locator('.reason-box').get_by_text('Routine service request', exact=False)).to_be_visible()
+    expect(page.get_by_role('dialog').locator('.reason-box').get_by_text('Text triage assessed this report as Normal', exact=False)).to_be_visible()
     page.get_by_role('button', name='Close dialog').click()
     page.get_by_role('button', name='Sign out').click()
     login(page, 'coordinator')
     page.get_by_role('button', name='Complaints', exact=True).click()
     page.get_by_label('Search complaints').fill(title)
     page.get_by_role('button', name=title, exact=False).click()
+    expect(page.get_by_role('dialog').get_by_text('NLP intake assessment', exact=True)).to_be_visible()
+    expect(page.get_by_role('dialog').get_by_text('This assessment set the initial priority and deadlines.', exact=False)).to_be_visible()
     page.get_by_role('button', name='Assign / reassign', exact=True).click()
     page.get_by_label('Team member').select_option(label='Priya Menon · Engineer')
     page.get_by_label('Notes', exact=True).fill('Please inspect this light.')

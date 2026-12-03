@@ -307,7 +307,7 @@ class RuleBaselineClassifier:
 
         for cat, keywords in CATEGORY_KEYWORD_MAP.items():
             for kw in keywords:
-                if kw in text_lower:
+                if re.search(r'\b' + re.escape(kw) + r'\b', text_lower):
                     category_scores[cat] += 1
 
         if category_scores:
@@ -316,14 +316,57 @@ class RuleBaselineClassifier:
 
     def predict_priority(self, text: str) -> Tuple[str, str]:
         """Returns (priority, reason)."""
-        text_lower = text.lower()
+        text_lower = text.lower().replace('’', "'")
+        symptom = (r'(?:smoke|sparks?|sparking|fire|flames?|gas leak|burning smell|'
+                   r'electric shock|exposed (?:live )?wires?|blocked|jammed|locked|trapped)')
+        text_lower = re.sub(
+            r"\b(?:no|not|without|isn't|is not|aren't|are not)\s+"
+            r'(?:(?:any|visible|signs of|evidence of)\s+)?' + symptom +
+            r'(?:\s*(?:,|or|and)\s*' + symptom + r')*\b', '', text_lower,
+        )
+        unnegated_text = text_lower
+        # Equipment names describe maintenance, not an active fire/emergency.
+        text_lower = re.sub(
+            r'\b(?:fire (?:extinguishers?|alarms?|exits?|doors?|drills?|detectors?)|'
+            r'smoke (?:alarms?|detectors?)|emergency (?:exits?|lights?|signs?|signage))\b',
+            'safety equipment', text_lower,
+        )
+        critical_patterns = (
+            r'\bexposed (?:live )?wires?\b',
+            r'\bscalding\b|\bburned\b',
+            r'\bwater\b.{0,80}\b(?:live electrical|electrical panel|switchboard)\b',
+            r'\b(?:fire|emergency) exit\b.{0,50}\b(?:blocked|jammed|locked)\b',
+        )
+        # Preserve exit names for blocked-exit checks, while respecting negation.
+        for pattern in critical_patterns:
+            candidate = unnegated_text if 'exit' in pattern else text_lower
+            if re.search(pattern, candidate):
+                return ('critical', 'Immediate hazard detected in complaint text. Staff review required.')
 
-        for kw in SAFETY_KEYWORDS:
-            if kw in text_lower:
+        for kw in sorted(SAFETY_KEYWORDS - {'emergency'}, key=lambda word: (-len(word), word)):
+            if re.search(r'\b' + re.escape(kw) + r'\b', text_lower):
                 return ('critical', f'Safety keyword match: "{kw}". Immediate review required.')
 
-        for kw in URGENT_KEYWORDS:
-            if kw in text_lower:
+        urgent_patterns = (
+            r'\b(?:stair\w*|exit path)\b.{0,80}\b(?:dark|night|tonight)\b',
+            r'\b(?:whole|entire|all rooms)\b.{0,80}\b(?:without power|power.{0,20}out)\b',
+            r'\b(?:lab|laboratory)\b.{0,80}\b(?:power outage|no electricity)\b',
+            r'\b(?:emergency exit|exit sign|exit signage)\b.{0,60}\b(?:dark|unlit|stopped working|failed)\b',
+            r'\bpipe\b.{0,30}\bburst\b|\bburst\b.{0,30}\bpipe\b',
+            r'\bgenerator\b.{0,70}\b(?:failed|did not start)\b',
+            r'\b(?:sewage|dirty water)\b.{0,70}\b(?:backing|rising|overflow)\b',
+            r'\b(?:handrail|stair rail|railing)\b.{0,50}\b(?:loose|moves|cracked)\b',
+            r'\b(?:glass|window|pane)\b.{0,60}\b(?:broken|cracked|shattered)\b',
+            r'\b(?:broken|cracked|shattered)\b.{0,40}\b(?:glass|window|pane)\b',
+            r'\b(?:only entrance|main entrance)\b.{0,60}\b(?:jammed|stuck|blocked)\b',
+            r'\b(?:ceiling tile|cabinet)\b.{0,50}\b(?:falling|hanging|tipping)\b',
+            r'\b(?:clinic|patient)\b.{0,70}\b(?:stopped|failed)\b',
+            r'\bextinguisher\b.{0,90}\b(?:empty|expired|red)\b',
+        )
+        if any(re.search(pattern, text.lower()) for pattern in urgent_patterns):
+            return ('urgent', 'Service disruption or repair risk detected in complaint text.')
+        for kw in sorted(URGENT_KEYWORDS, key=lambda word: (-len(word), word)):
+            if re.search(r'\b' + re.escape(kw) + r'\b', text_lower):
                 return ('urgent', f'High-impact keyword match: "{kw}". Expedited repair.')
 
         return ('normal', 'Standard operational complaint.')
@@ -354,10 +397,9 @@ class HybridTriageGate:
 
     def evaluate_safety_rule(self, text: str) -> Optional[Tuple[str, str]]:
         """Checks for immediate safety-critical keywords."""
-        text_lower = text.lower()
-        for kw in SAFETY_KEYWORDS:
-            if kw in text_lower:
-                return ('critical', f'Safety rule override: detected hazardous keyword "{kw}".')
+        priority, reason = self.rule_baseline.predict_priority(text)
+        if priority == 'critical':
+            return priority, reason
         return None
 
     def triage(self, title: str, description: str, location_name: str = '') -> TriageDecision:
@@ -717,7 +759,8 @@ def get_curated_seed_dataset() -> List[ComplaintRecord]:
         (34, 134, 134, 'Missing manhole cover on footpath', 'Open drain hole on pathway near cafeteria, high trip hazard emergency.', 'Campus > Cafeteria Path', 'safety', 'critical'),
         (35, 135, 135, 'Switch plate detached from wall', 'Light switch assembly dangling from conduit box.', 'Block B > Room 210', 'electrical', 'normal'),
         (36, 136, 136, 'Water cooler dispensing warm water', 'Drinking water fountain chiller unit not cooling.', 'Block A > Foyer Cooler', 'plumbing', 'normal'),
-        (37, 137, 137, 'Emergency exit signage light unlit', 'Green illuminated exit sign dark above fire door.', 'Block C > Exit 2', 'lighting', 'normal'),
+        # Exit guidance lighting failure matches the urgent synthetic example 1056.
+        (37, 137, 137, 'Emergency exit signage light unlit', 'Green illuminated exit sign dark above fire door.', 'Block C > Exit 2', 'lighting', 'urgent'),
         (38, 138, 138, 'Chiller pipe insulation torn and leaking condensation', 'Cold chilled water pipe sweating into false ceiling tiles.', 'Block D > Ceiling Duct', 'hvac', 'normal'),
         (39, 139, 139, 'Fire extinguisher inspection tag expired and gauge in red', 'Dry powder extinguisher pressure gauge shows zero charge.', 'Hostel 2 > Corridor 1', 'safety', 'urgent'),
         (40, 140, 140, 'Door handle latch jammed', 'Lock cylinder stuck, room door cannot be latched shut.', 'Block B > Staff Lounge', 'other', 'normal'),

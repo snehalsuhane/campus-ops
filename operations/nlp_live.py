@@ -1,10 +1,9 @@
-"""Versioned, advisory NLP predictions for complaint intake."""
+"""Versioned hybrid NLP triage for complaint intake."""
 
 import hashlib
 import csv
 import json
 import logging
-import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from operations.models import CATEGORIES, PRIORITIES
 logger = logging.getLogger(__name__)
 MODEL_PATH = Path(settings.BASE_DIR) / 'data' / 'nlp_model.joblib'
 REVIEW_THRESHOLD = 0.80
+PIPELINE_VERSION = 'v2'
 
 
 def load_csv(path):
@@ -64,13 +64,8 @@ def _fit(records, field):
 def _predict(bundle, text):
     baseline = RuleBaselineClassifier()
     rule_category = baseline.predict_category(text)
-    # A negated hazard is evidence of absence, not an emergency report.
-    priority_text = re.sub(
-        r'\b(?:no|not|without)\s+(?:\w+\s+){0,2}?(?:smoke|sparks?|sparking|fire|gas leak|burning smell)\b',
-        '', text, flags=re.IGNORECASE,
-    )
-    rule_priority, _ = baseline.predict_priority(priority_text)
-    result = {'model_version': bundle['version']}
+    rule_priority, _ = baseline.predict_priority(text)
+    result = {'model_version': f'{bundle["version"]}-{PIPELINE_VERSION}'}
     for field, rule_label, default_label in (
         ('category', rule_category, 'other'), ('priority', rule_priority, 'normal')
     ):
@@ -179,7 +174,7 @@ def train(records=None, output_csv=None):
     joblib.dump(bundle, temporary)
     temporary.replace(MODEL_PATH)
     _load.cache_clear()
-    return bundle['version'], metrics
+    return f'{bundle["version"]}-{PIPELINE_VERSION}', metrics
 
 
 @lru_cache(maxsize=2)

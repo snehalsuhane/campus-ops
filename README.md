@@ -55,7 +55,7 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Submission idempotency, legal state transitions, assignment validation, required repair summaries, and optimistic revision checks.
 - Acknowledgement, progress, waiting-for-parts, resolution, reporter verification, and reopening.
 - Explicit provisional no-response policy closure after 72 hours, using an audited management command.
-- Rule-based priority with full audit history and staff override; nearest configured owner routing; provisional response/resolution deadlines and overdue visibility.
+- NLP-based intake priority with full audit history and staff override; category-based owner routing; provisional response/resolution deadlines and overdue visibility.
 - Durable notification outbox with in-app and email delivery, retry backoff, and dead-letter handling.
 - In-app notification bell with live unread badge; email adapter using Django's mail backend.
 - Overdue sweep with three-level escalation chain; idempotent escalation events survive worker restarts.
@@ -68,14 +68,14 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
 - Export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and a staging worker scheduler.
 - Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
-- Evaluated hybrid triage gate with deterministic safety keyword overrides and confidence thresholding. Live intake keeps rule-based priority and stores a versioned NLP suggestion for staff review when a trained model is available.
+- Live hybrid NLP triage combines contextual hazard/service rules with TF-IDF/logistic regression and confidence thresholding. Its priority sets the initial deadlines and critical alerts; each assessment is versioned and visible to staff.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
 M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
 
 ## Provisional workflow policy
 
-Categories: lighting, electrical, HVAC, plumbing, safety, and other. A reported possible safety concern produces Urgent priority for staff review; an explicit immediate hazard in the description produces Critical priority. Essential-service descriptions and night-time staircase lighting can also produce Urgent priority. Otherwise the request is Normal. Staff can correct a priority with an audited reason. These rules are illustrative and have not been validated as campus emergency policy.
+Categories: lighting, electrical, HVAC, plumbing, safety, and other. Reporters describe the issue without a manual safety checkbox. The hybrid NLP pipeline assesses the title and description: active hazards produce Critical priority, service disruptions and repair risks produce Urgent, and routine or low-confidence reports default to Normal with a review indicator. Contextual rules distinguish safety equipment maintenance and negated hazards from active emergencies. Staff can correct a priority with an audited reason. These rules are illustrative and have not been validated as campus emergency policy.
 
 Provisional deadlines run continuously from submission: Critical acknowledgement 15 minutes / resolution 4 hours; Urgent 2 hours / 24 hours; Normal 8 hours / 72 hours. Reassignment, waiting, and reopening do not reset deadlines. Staff cannot silently close a reporter's repair in the normal workflow.
 
@@ -102,7 +102,9 @@ python manage.py evaluate_nlp
 python manage.py evaluate_nlp --json
 ```
 
-To train the advisory live classifier, run `python manage.py train_nlp`. It combines the 44 curated examples with 72 additional labeled synthetic examples in `datasets/complaints_synthetic.csv`, saves a local model under `data/`, and prints incident-separated holdout metrics for both the statistical model and a hybrid suggestion using domain terms. Individual holdout predictions go to `data/nlp_holdout_results.csv`; use `--csv` and `--output-csv` to choose other paths. New complaints store the hybrid's suggested category, priority, source, model version, and uncalibrated model scores; staff can see them in complaint details. Suggestions never change priority, routing, or deadlines. These synthetic examples do not establish real-world accuracy. Collect and label real campus complaints before considering automatic triage.
+To train the live classifier, run `python manage.py train_nlp`. It combines 44 curated examples with 72 labeled synthetic examples in `datasets/complaints_synthetic.csv`, saves a local model under `data/`, and prints incident-separated holdout metrics for both the statistical model and the hybrid NLP pipeline. Individual holdout predictions go to `data/nlp_holdout_results.csv`; use `--csv` and `--output-csv` to choose other paths. Without a saved model, intake builds a cached classifier from the bundled examples. If NLP is unavailable, submission returns a retryable HTTP 503 and creates no partial report.
+
+New complaints store the assessed category, priority, sources, pipeline/model version, and uncalibrated model scores. NLP priority sets the initial priority decision, deadlines, and critical notification outbox events. The reporter-selected service category still controls assignment; the assessed category is shown for staff review. Staff can override priority with an audited reason. Low-confidence assessments carry a review indicator in complaint details; there is no separate review queue. Existing complaints keep their original decisions. These development examples do not establish real-world accuracy; real campus reports still need independent labeling and evaluation.
 
 ## Database options
 

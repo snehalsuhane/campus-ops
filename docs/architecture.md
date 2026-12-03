@@ -13,7 +13,7 @@ Browser
        ├─ notification outbox and 3-tier escalation engine
        ├─ asset service history, schedules, and occurrence checklists
        ├─ reconciled period metrics and asynchronous ReportRun exports
-       ├─ incident-aware NLP classifier and hybrid gate (evaluation only)
+       ├─ live hybrid NLP intake priority plus incident-aware evaluation
        └─ background tasks (outbox, sweeps, maintenance, reports)
             ├─ PostgreSQL / SQLite
             ├─ protected photo storage
@@ -29,6 +29,7 @@ The staging runtime uses Django WSGI through Gunicorn and the scheduler in `auto
 | `campusops/` | Django settings, URL routing, and WSGI entry point. |
 | `operations/models.py` | Persistent domain model (Complaints, WorkOrders, PriorityDecisions, Schedules, ReportRuns). |
 | `operations/services.py` | Authorization, complaint lifecycle, period metrics engine, report execution, and incident linking. |
+| `operations/nlp_live.py` | Versioned live TF-IDF/logistic regression plus contextual domain rules; cached bundled-model fallback. |
 | `operations/classifier.py` | Incident-aware dataset splitting, pure-Python TF-IDF vectorizer, and hybrid safety triage gate. |
 | `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and path-traversal-hardened file streaming. |
 | `operations/management/commands/` | Idempotent demo seed, policy closure, maintenance generation, period reports, and NLP evaluation. |

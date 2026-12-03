@@ -1,4 +1,4 @@
-"""Train the advisory classifier on the curated campus examples."""
+"""Train the live hybrid classifier on the curated campus examples."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from operations.nlp_live import train
 
 
 class Command(BaseCommand):
-    help = 'Train and evaluate the live advisory NLP classifier.'
+    help = 'Train and evaluate the live hybrid NLP classifier.'
 
     def add_arguments(self, parser):
         parser.add_argument('--csv', default=str(Path(settings.BASE_DIR) / 'datasets' / 'complaints_synthetic.csv'),

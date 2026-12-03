@@ -32,7 +32,7 @@ All responses are JSON except protected photo downloads. Mutations use session a
 
 Complaint actions use a complaint-centred endpoint. Maintenance inspections and shared-incident linking use separate endpoints backed by the same domain records. Existing response schemas are typed in the React application.
 
-Creation fields: title (5–160 characters), description (10–5,000), location ID, service category, optional asset ID, reported safety flag, and optional `photo`. A chosen asset must belong to the chosen location. Photos are decoded, restricted to JPEG/PNG and 20 megapixels / 5 MB, then re-encoded to JPEG to strip extraneous metadata. Idempotency is per account and hashes the normalised payload; changed payload with a reused key returns 409.
+Creation fields: title (5–160 characters), description (10–5,000), location ID, service category, optional asset ID and optional `photo`. A chosen asset must belong to the chosen location. Photos are decoded, restricted to JPEG/PNG and 20 megapixels / 5 MB, then re-encoded to JPEG to strip extraneous metadata. Idempotency is per account and hashes the normalised payload; changed payload with a reused key returns 409.
 
 ## Record access
 
@@ -65,10 +65,13 @@ Access to `/api/reports/metrics`, `/api/reports/runs`, and report downloads is s
 
 ## Machine Learning & Hybrid Triage (Stage 6)
 
-The following classifier and hybrid gate are used by the evaluation command. Live complaint intake uses the rule-based priority policy. When `train_nlp` has produced a local model, new complaints also store an advisory suggestion combining scikit-learn TF-IDF/logistic regression with domain terms. Staff see the suggested category, priority, decision sources, version and uncalibrated model scores; suggestions needing review are marked in the complaint detail. This does not create a separate review queue or alter live priority:
-- **Incident-Aware Splitting**: Prevents duplicate report data leakage by enforcing that complaints belonging to the same canonical incident remain strictly in the same split ($\text{Train} \cap \text{Test} = \emptyset$).
-- **Keyword override**: In the evaluation gate, matching hazardous keywords (`spark`, `smoke`, `fire`, `gas leak`, `trapped`) force priority to `critical` (`priority_source='safety_rule_override'`). Recall beyond the example dataset has not been measured here.
-- **Confidence gating**: In evaluation output, predictions below confidence threshold $\tau = 0.80$ set `requires_human_review = True`. This does not create a live coordinator queue item.
+Live complaint intake uses `operations/nlp_live.py`: a hybrid of contextual domain rules and scikit-learn TF-IDF/logistic regression. Its assessed priority sets the initial immutable priority decision, acknowledgement/resolution deadlines, and critical alert outbox events. The stored `nlp_suggestion` field retains its name for compatibility and records the intake assessment, including decision sources, version and uncalibrated model scores. Staff see this separately from later audited overrides. The reporter-selected category still controls routing.
+
+- No manual safety flag is accepted as a triage input. A legacy `safety_concern` database column is retained for historical records, omitted from complaint responses, and always false for new reports. Old clients sending that field do not change triage or the idempotency fingerprint.
+- Contextual hazard rules handle active smoke, sparking, trapped people and other immediate hazards. Word boundaries, negation and equipment-name handling reduce false Critical labels. These rules are part of the NLP pipeline; they are not a separate intake priority policy.
+- Model predictions require a score of at least 0.80 when no domain rule applies. Otherwise the default label is used and `needs_review` is true. This indicator is visible in staff complaint details; it does not create a separate review queue.
+- Missing saved model: use the cached classifier trained on bundled examples. Unavailable NLP: HTTP 503, no partial records; retry with the same submission key. Successful retries return the original assessment without rerunning NLP or duplicating alerts.
+- `train_nlp` evaluates the live pipeline on incident-separated development examples and writes individual predictions to CSV. `evaluate_nlp` separately compares the historical pure-Python statistical classifier and hybrid gate. Neither synthetic evaluation establishes real campus accuracy.
 
 ## Concurrency & Hardening Guarantees (M6)
 

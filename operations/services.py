@@ -123,7 +123,6 @@ def summary(complaint):
         'acknowledged_at': order.acknowledged_at.isoformat() if order.acknowledged_at else None,
         'resolved_at': order.resolved_at.isoformat() if order.resolved_at else None,
         'closed_at': order.closed_at.isoformat() if order.closed_at else None,
-        'safety_concern': complaint.safety_concern,
         'source': order.source,
         'attachments': [{'id': a.pk, 'name': a.name, 'url': f'/api/attachments/{a.pk}'} for a in complaint.attachments.all()],
     }
@@ -133,7 +132,7 @@ def summary(complaint):
 # Live text triage policy
 # ---------------------------------------------------------------------------
 
-POLICY_VERSION = 'nlp-hybrid-v1'
+POLICY_VERSION = 'nlp-hybrid-v2'
 
 
 def find_owner(location, category):
