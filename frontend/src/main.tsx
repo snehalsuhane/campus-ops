@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
-import LocationPicker, { type Place } from './LocationPicker';
 
 type Person = { id: number; name: string; username: string; role: string; designation: string };
+type Place = { id: number; name: string; full_name: string; kind: string; parent_id: number | null };
 type Registry = { locations: Place[]; categories: { id: string; name: string }[]; staff: Person[]; assets: { id: number; name: string; code: string; location_id: number; category: string }[]; states: Record<string, string> };
 type PriorityDecision = { id: number; priority: string; source: string; rule_id: string; policy_version: string; reason: string; actor: Person | null; override_safety_acknowledged: boolean; created_at: string };
 type NlpSuggestion = { model_version: string; category: string; category_confidence: number; category_source: string; priority: string; priority_confidence: number; priority_source: string; needs_review: boolean };
@@ -87,6 +87,7 @@ function submissionKey() {
 
 function ComplaintForm({ registry, onClose, onCreated }: { registry: Registry; onClose: () => void; onCreated: (c: Entry) => void }) {
   const [place, setPlace] = useState('');
+  const [subPlace, setSubPlace] = useState('');
   const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -94,24 +95,27 @@ function ComplaintForm({ registry, onClose, onCreated }: { registry: Registry; o
   const lastPayload = useRef('');
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError(''); const form = new FormData(e.currentTarget);
-    form.set('location_id', place);
+    form.set('location_id', subPlace || place);
     if (photo) form.set('photo', photo);
     const fingerprint = [...form.entries()].map(([k, v]) => `${k}:${typeof v === 'string' ? v : `${v.name}:${v.size}:${v.lastModified}`}`).join('|');
     const requestKey = lastPayload.current && lastPayload.current !== fingerprint ? submissionKey() : key;
     setKey(requestKey); lastPayload.current = fingerprint; setBusy(true);
     try { const data = await api<{ complaint: Entry }>('complaints', { method: 'POST', body: form, headers: { 'Idempotency-Key': requestKey } }); onCreated(data.complaint); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  const selectedPlace = registry.locations.find(l => String(l.id) === place);
-  const requiresDetail = !!selectedPlace && (['building', 'outdoor'].includes(selectedPlace.kind) || registry.locations.some(l => l.parent_id === selectedPlace.id));
-  const availableAssets = registry.assets.filter(a => String(a.location_id) === place);
+  const children = registry.locations.filter(l => String(l.parent_id) === place);
+  const requiresDetail = !!place && !subPlace;
+  const availableAssets = registry.assets.filter(a => String(a.location_id) === (subPlace || place));
   return <Modal title="Let's get it sorted." eyebrow="NEW COMPLAINT" onClose={onClose}>
     <form onSubmit={submit} className="complaint-form">
       <p className="muted">Tell us what's happening. We'll send it to the responsible team.</p>
       <label>What needs attention?<input name="title" placeholder="e.g. Staircase light is not working" required minLength={5} maxLength={160}/></label>
-      <LocationPicker locations={registry.locations} value={place} onChange={setPlace} required complaint/>
-      <label>Service category<select aria-label="Service category" name="category" defaultValue="" required><option value="">Choose a service</option>{registry.categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
-      {place && <label>Room, department, road or nearby landmark{!requiresDetail && <span className="optional"> (optional)</span>}<input name="location_detail" key={place} required={requiresDetail} maxLength={240} placeholder="e.g. Room 204, 2nd floor staircase or near main gate"/></label>}
-      <label>Registered equipment <span className="optional">(optional)</span><select aria-label="Registered equipment" name="asset_id" key={place} defaultValue=""><option value="">{availableAssets.length ? 'Not listed / not sure' : 'No registered equipment at this location'}</option>{availableAssets.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+      <div className="form-row">
+        <label>Building or area<select aria-label="Building or area" value={place} onChange={e => { setPlace(e.target.value); setSubPlace(''); }} required><option value="">Choose a building or area</option>{registry.locations.filter(l => ['building', 'outdoor'].includes(l.kind)).map(l => <option value={l.id} key={l.id}>{shortLocation(l.full_name)}</option>)}</select></label>
+        <label>Service category<select aria-label="Service category" name="category" defaultValue="" required><option value="">Choose a service</option>{registry.categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+      </div>
+      {children.length > 0 && <label>Exact location<select aria-label="Exact location" value={subPlace} onChange={e => setSubPlace(e.target.value)}><option value="">Other / not listed</option>{children.map(l => <option value={l.id} key={l.id}>{l.name}</option>)}</select></label>}
+      {requiresDetail && <label>Room, department, road or nearby landmark<input name="location_detail" required maxLength={240} placeholder="e.g. CSE office, 2nd floor or near main gate"/></label>}
+      <label>Registered equipment <span className="optional">(optional)</span><select aria-label="Registered equipment" name="asset_id" key={subPlace || place} defaultValue=""><option value="">{availableAssets.length ? 'Not listed / not sure' : 'No registered equipment at this location'}</option>{availableAssets.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
       <label>Equipment name or description <span className="optional">(optional)</span><input name="equipment_detail" maxLength={240} placeholder="e.g. Corridor light, water cooler, or fan"/><small className="field-hint">Type this when the equipment is not in the list.</small></label>
       <label>A little more detail<textarea name="description" rows={4} placeholder="When did you notice it? Who is affected?" required minLength={10} maxLength={5000}/></label>
       <label className="upload-box"><Icon name="upload"/><span><strong>{photo ? photo.name : 'Add a photo'}</strong><small>Optional · JPEG or PNG · Up to 5 MB</small></span><input type="file" accept="image/png,image/jpeg" onChange={e => { const file = e.target.files?.[0] || null; if (file && file.size > 5 * 1024 * 1024) { setError('Choose a photo smaller than 5 MB.'); return; } setPhoto(file); }}/></label>
@@ -267,7 +271,6 @@ function MaintenancePage({ user, registry }: { user: Person; registry: Registry 
   const [err, setErr] = useState('');
   const [selectedOcc, setSelectedOcc] = useState<MaintenanceOccurrence | null>(null);
   const [showScheduleForm, setShowScheduleForm] = useState(false);
-  const [scheduleLocation, setScheduleLocation] = useState('');
   const [createErr, setCreateErr] = useState('');
   const [busy, setBusy] = useState(false);
   const canCreate = ['coordinator', 'administrator'].includes(user.role);
@@ -304,7 +307,7 @@ function MaintenancePage({ user, registry }: { user: Person; registry: Registry 
   return <>
     <section className="page-heading">
       <div><p className="eyebrow">PREVENTIVE MAINTENANCE</p><h1>Scheduled care.</h1><p>Upcoming inspections, active schedules, and overdue tasks at a glance.</p></div>
-      {canCreate && <button className="button primary" onClick={() => { setScheduleLocation(''); setShowScheduleForm(true); }}><Icon name="plus" size={18}/>New schedule</button>}
+      {canCreate && <button className="button primary" onClick={() => setShowScheduleForm(true)}><Icon name="plus" size={18}/>New schedule</button>}
     </section>
     {err && <div className="error global-error">{err}<button className="text-button" onClick={load}>Retry</button></div>}
     <div className="maintenance-tabs">
@@ -332,8 +335,8 @@ function MaintenancePage({ user, registry }: { user: Person; registry: Registry 
         </div>
         <div className="form-row">
           <label>Asset <span className="optional">(or location)</span><select name="asset_id" defaultValue=""><option value="">— select asset —</option>{registry.assets.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+          <label>Location <span className="optional">(or asset)</span><select name="location_id" defaultValue=""><option value="">— select location —</option>{registry.locations.filter(l => ['room','outdoor','building'].includes(l.kind)).map(l => <option key={l.id} value={l.id}>{l.full_name}</option>)}</select></label>
         </div>
-        <LocationPicker locations={registry.locations} value={scheduleLocation} onChange={setScheduleLocation} name="location_id" emptyLabel="Choose an area (or select an asset above)"/>
         <div className="form-row">
           <label>Start date<input name="start_date" type="date" required defaultValue={today}/></label>
           <label>Missed-occurrence policy<select name="generation_policy"><option value="catch_up">Catch up all missed</option><option value="skip_missed">Skip missed, start fresh</option></select></label>
@@ -519,7 +522,15 @@ function ExportModal({
             <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} required />
           </label>
         </div>
-        <LocationPicker locations={registry.locations} value={locationId} onChange={setLocationId} emptyLabel="Campus-wide"/>
+        <label>
+          Location <span className="optional">(optional)</span>
+          <select value={locationId} onChange={e => setLocationId(e.target.value)}>
+            <option value="">Campus-wide</option>
+            {registry.locations.filter(l => ['building', 'room'].includes(l.kind)).map(l => (
+              <option key={l.id} value={l.id}>{l.full_name}</option>
+            ))}
+          </select>
+        </label>
         {err && <div className="error">{err}</div>}
         <div className="modal-footer">
           <span className="muted">Reports are saved to protected storage.</span>
@@ -630,7 +641,12 @@ function ReportsPage({ user, registry }: { user: Person; registry: Registry }) {
               <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
             </div>
           )}
-          <LocationPicker locations={registry.locations} value={locationId} onChange={setLocationId} emptyLabel="Campus-wide"/>
+          <select value={locationId} onChange={e => setLocationId(e.target.value)}>
+            <option value="">Campus-wide</option>
+            {registry.locations.filter(l => ['building', 'room'].includes(l.kind)).map(l => (
+              <option key={l.id} value={l.id}>{l.full_name}</option>
+            ))}
+          </select>
           <select value={category} onChange={e => setCategory(e.target.value)}>
             <option value="">All categories</option>
             {registry.categories.map(c => (

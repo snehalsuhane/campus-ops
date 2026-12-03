@@ -131,10 +131,3 @@ input::placeholder,textarea::placeholder{color:#74806c}
   .notif-dropdown{position:fixed;top:70px;left:12px;right:12px;width:auto}
   input,textarea,select,.search-field input,.filters select{font-size:16px}
 }
-.location-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-.location-picker label{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:13px;color:#52664b}
-.location-picker select{width:100%;min-width:0}
-.location-picker select:disabled{opacity:.65;cursor:default}
-.location-picker .field-hint{grid-column:1/-1}
-.reports-filters .location-picker{flex:1;min-width:240px}
-@media(max-width:720px){.location-picker{grid-template-columns:1fr}}

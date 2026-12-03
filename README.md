@@ -39,15 +39,13 @@ All newly seeded accounts use the password **`CampusOps@123`**. Enter the userna
 
 ## Complaint workflow
 
-1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Choose the building or area first, then its floor, room, or spot if listed. Each selection reveals the next level. Type the exact room or landmark when it is not listed. Equipment selection and a JPEG/PNG photo are optional.
+1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Type the exact room or landmark, or select a known internal location if listed. Equipment selection and a JPEG/PNG photo are optional.
 2. Record the tracking number, then sign out and sign in as `coordinator`. Open the unassigned report and assign it to `engineer`.
 3. Sign in as `engineer`. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
 4. Sign in as `student` again. Open the report and **Confirm resolution**, or choose **Issue still exists** and give a reopening reason.
 5. Review the activity timeline. Staff-only notes are hidden from reporters.
 
 To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. No service-category owner is seeded; new reports remain visible for coordinator assignment until a real category-to-team roster is configured. Old demo locations are hidden from new intake but remain attached to historical complaints.
-
-Location selection follows the same hierarchy in complaints, maintenance schedules, report filters, and exports. The existing `Location.parent` relationship stores this hierarchy; no new database migration is required. Administrators can add actual floors, rooms, corridors, or staircases in `/admin/` under **Locations**, setting their parent to the relevant building or floor (shared spots can use the existing Room kind). The seed catalog provides buildings and outdoor areas without inventing room numbers. Adding specific places creates database records, while existing complaints continue referencing their original location. Selecting a whole area in reports includes its descendants.
 
 ## Features
 
