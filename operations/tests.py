@@ -207,10 +207,14 @@ class WorkflowTests(TestCase):
         self.client.force_login(self.users['coordinator'])
         self.assertEqual(self.client.get('/api/dashboard').json()['unassigned'], 1)
 
-    def test_reported_safety_is_critical_with_reason(self):
+    def test_reported_safety_requires_urgent_review_without_automatic_critical_priority(self):
         data = self.create(safety_concern=True).json()['complaint']
-        self.assertEqual(data['priority'], 'critical')
+        self.assertEqual(data['priority'], 'urgent')
         self.assertIn('safety', data['priority_reason'])
+
+    def test_explicit_hazard_remains_critical(self):
+        data = self.create(title='Sparking AC unit', description='The AC unit is sparking and needs immediate attention.', safety_concern=True).json()['complaint']
+        self.assertEqual(data['priority'], 'critical')
 
     def test_photo_scope_and_validation(self):
         stream = io.BytesIO()

@@ -75,7 +75,7 @@ M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifi
 
 ## Provisional workflow policy
 
-Categories: lighting, electrical, HVAC, plumbing, safety, and other. A reported safety concern or explicit critical description produces Critical priority. Essential-service descriptions and night-time staircase lighting can produce Urgent priority. Otherwise the request is Normal. These rules are illustrative and have not been validated as campus emergency policy.
+Categories: lighting, electrical, HVAC, plumbing, safety, and other. A reported possible safety concern produces Urgent priority for staff review; an explicit immediate hazard in the description produces Critical priority. Essential-service descriptions and night-time staircase lighting can also produce Urgent priority. Otherwise the request is Normal. Staff can correct a priority with an audited reason. These rules are illustrative and have not been validated as campus emergency policy.
 
 Provisional deadlines run continuously from submission: Critical acknowledgement 15 minutes / resolution 4 hours; Urgent 2 hours / 24 hours; Normal 8 hours / 72 hours. Reassignment, waiting, and reopening do not reset deadlines. Staff cannot silently close a reporter's repair in the normal workflow.
 

@@ -135,11 +135,15 @@ def summary(complaint):
 PRIORITY_RULES = [
     # (rule_id, check_fn) → (priority, reason)
     # Rules are evaluated in order; first match wins.
-    ('safety-v1',
+    ('hazard-v2',
      lambda text, safety, category, hour:
-         ('critical', 'Reported safety concern or hazardous keywords. Immediate staff review is required.', 'safety-v1')
-         if safety or any(w in text for w in ['electric shock', 'sparking', 'burning smell', 'smoke', 'trapped', 'on fire'])
+         ('critical', 'Description indicates an immediate hazard. Immediate staff review is required.', 'hazard-v2')
+         if any(w in text for w in ['electric shock', 'sparking', 'burning smell', 'smoke', 'trapped', 'on fire'])
          else None),
+    ('reported-safety-v2',
+     lambda text, safety, category, hour:
+         ('urgent', 'Possible safety concern reported; staff should assess the actual risk.', 'reported-safety-v2')
+         if safety else None),
     ('stair-night-v1',
      lambda text, safety, category, hour:
          ('urgent', 'Staircase lighting reported at night; safe access may be affected.', 'stair-night-v1')
@@ -151,7 +155,7 @@ PRIORITY_RULES = [
          if any(w in text for w in ['overflow', 'no water', 'power outage', 'flooding'])
          else None),
 ]
-POLICY_VERSION = 'prototype-v1'
+POLICY_VERSION = 'prototype-v2'
 
 
 def decide_priority(title, description, safety, category, now):
