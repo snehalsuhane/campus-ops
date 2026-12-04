@@ -20,7 +20,7 @@ Browser
             └─ data/exports/ (auditable report files)
 ```
 
-The staging runtime uses Django WSGI through Gunicorn and the scheduler in `automation/worker.py`; local development uses Django’s development server. Tasks may also be invoked through management commands. The high-level technical diagram is available as `deliverables/architecture.svg`; the authority-facing project view is `deliverables/project-overview.pdf`.
+The staging runtime uses Django WSGI through Gunicorn and the scheduler in `automation/worker.py`; local development uses Django’s development server. Tasks may also be invoked through management commands.
 
 ## Module ownership
 

@@ -27,7 +27,7 @@ Local databases, uploads, compiled assets, dependencies, screenshots, caches, an
 4. Run `bash scripts/check.sh` before opening a pull request.
 5. Explain the user-visible behavior, validation performed, migrations/configuration required, and known limitations in the pull request.
 
-Do not commit generated `frontend/dist`, `node_modules`, `data`, `test-results`, or Python cache directories. Planning PDFs and diagrams under `deliverables/` are intentional shared artifacts.
+Do not commit generated `frontend/dist`, `node_modules`, `data`, `test-results`, or Python cache directories.
 
 ## Implementation rules
 

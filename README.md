@@ -178,7 +178,7 @@ frontend/src/              React application and responsive styles
 scripts/                   Backup, restore, verification and startup scripts
 deploy/                    Dockerfile and staging docker-compose configurations
 docs/                      Architecture, API, runbooks, usability study, and BTP evaluation
-deliverables/              Preserved plans, PDFs, diagrams, and prototype status tracker
+deliverables/              Android APK and mobile installation guide
 data/                      Local database, exports, backups, and protected uploads
 ```
 

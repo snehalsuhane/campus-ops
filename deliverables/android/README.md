@@ -57,7 +57,7 @@ A physical phone and its Wi-Fi/firewall configuration have not been tested. The 
 
 ## Background notifications — version 1.1
 
-Install `CampusOps-Android-1.1.apk` over the existing app; do not uninstall it. The package name and signing certificate are unchanged, so the saved laptop address and account session remain available. Accept Android's notification permission when asked after signing in. If a previous permission was denied, open **Alerts → Notification settings** and allow notifications.
+Install `CampusOps-Android.apk` (or install it over an earlier version without uninstalling). The package name and signing certificate are unchanged, so the saved laptop address and account session remain available. Accept Android's notification permission when asked after signing in. If a previous permission was denied, open **Alerts → Notification settings** and allow notifications.
 
 After sign-in, **CampusOps is listening** appears as an ongoing system notification. The local listener checks the laptop approximately every 10 seconds, independently of the WebView, and continues when the app is in the background or swiped out of Recents. The laptop's notification worker delivers workflow events to the feed every 2 seconds. Assignment/reassignment, public progress updates, repair verification requests, reopening, critical events, and queued escalations use the existing account-specific notification rules. Private staff notes are not sent to reporters. No new @mention/tagging editor is introduced.
 
