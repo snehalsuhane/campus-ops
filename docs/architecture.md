@@ -46,7 +46,7 @@ Creating a complaint opens an incident and one work order in a single transactio
 
 Every workflow mutation checks role, location/category scope, current state, and revision. The transition and its `ActionLog` commit together. Reporter-safe timelines exclude internal notes. Photographs are decoded, constrained, re-encoded, and served only after complaint-level authorization.
 
-The API and state-transition details are in `docs/api-and-permissions.md`. Detailed specifications for M5 reporting and Stage 6 NLP are in `docs/m5-reporting-and-intelligence.md`. Staging runbooks and disaster recovery procedures are in `docs/staging-and-runbook.md`. The pending usability study protocol is in `docs/pilot-and-usability-study.md`. The final demonstration guide and capstone evaluation report are in `docs/final-release-and-btp-evaluation.md`.
+The API and state-transition details are in `docs/api-and-permissions.md`. Detailed specifications for reporting and NLP are in `docs/reporting-and-nlp.md`. Staging runbooks and disaster recovery procedures are in `docs/staging-and-runbook.md`. The pending usability study protocol is in `docs/pilot-and-usability-study.md`. The demonstration and evaluation guide is in `docs/demo-and-evaluation.md`.
 
 ## Data and deployment boundaries
 

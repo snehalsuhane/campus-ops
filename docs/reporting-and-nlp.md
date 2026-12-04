@@ -1,4 +1,4 @@
-# Milestone 5: Reconciled Operational Metrics, Management Reports, and Complaint Intelligence
+# Reconciled Operational Metrics, Management Reports, and NLP Intelligence
 
 This document describes the reporting implementation and the reporting-era NLP evaluation extension, alongside the current live NLP intake. Numerical NLP results below come from the command's curated example complaints; they are not a campus pilot or a validated operational dataset.
 
