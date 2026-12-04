@@ -18,7 +18,7 @@ Start the application:
 bash scripts/start.sh
 ```
 
-Open **http://127.0.0.1:8001** on the host computer. The server now binds to `0.0.0.0:8001`, so other devices on the same network can use the host computer's LAN address, for example **http://192.168.1.25:8001**. Run `hostname -I` on the host to find that address. Port 8001 is used because port 8000 was already occupied. The app serves the built React interface and the Django API from the same address. SQLite data and protected uploads persist under `data/`. The seed command can be rerun without deleting complaints or resetting changes/passwords.
+Open **http://127.0.0.1:8001** on the host computer. The server now binds to `0.0.0.0:8001`, so other devices on the same network can use the host computer's LAN address, for example **http://192.168.1.25:8001**. Run `hostname -I` on the host to find that address. The app serves the built React interface and the Django API from the same address. SQLite data and protected uploads persist under `data/`. The seed command can be rerun without deleting complaints or resetting changes/passwords.
 
 If another device cannot connect, allow inbound TCP port 8001 in the host computer's firewall and check that both devices are on the same LAN. The development server is intended for a trusted local network only; use a proper production server, HTTPS, restricted `DJANGO_ALLOWED_HOSTS`, and authentication hardening before institutional deployment.
 
@@ -37,41 +37,17 @@ All newly seeded accounts use the password **`CampusOps@123`**. Enter the userna
 | `coordinator` | Coordinator | Review the campus queue and assign unowned work. |
 | `admin` | Administrator | Use the campus registry and `/admin/` configuration. |
 
-## Complaint workflow
-
-1. Sign in as `student`, choose **New complaint**, and report a lighting issue in **Engineering Department 1 (ED1)**. Type the exact room or landmark, or select a known internal location if listed. Equipment selection and a JPEG/PNG photo are optional.
-2. Record the tracking number, then sign out and sign in as `coordinator`. Open the unassigned report and assign it to `engineer`.
-3. Sign in as `engineer`. Open the report and select **Acknowledge task → Start work → Mark resolved**. Add a repair summary.
-4. Sign in as `student` again. Open the report and **Confirm resolution**, or choose **Issue still exists** and give a reopening reason.
-5. Review the activity timeline. Staff-only notes are hidden from reporters.
-
-To demonstrate technician handover, use **Assign / reassign** as an engineer/coordinator, choose **Ravi Kumar**, and give a reason. The technician then sees the work in **My work**. No service-category owner is seeded; new reports remain visible for coordinator assignment until a real category-to-team roster is configured. Old demo locations are hidden from new intake but remain attached to historical complaints.
-
 ## Features
 
-- Session login/logout, CSRF protection, five role types, and server-side location/category permissions.
-- Responsive React overview, complaint lists with search/filters/pagination, task details, activity timeline, registry, maintenance management, and feature overview.
-- Persistent complaints, incidents, work orders, protected photographs, and action history.
-- Submission idempotency, legal state transitions, assignment validation, required repair summaries, and optimistic revision checks.
-- Acknowledgement, progress, waiting-for-parts, resolution, reporter verification, and reopening.
-- Explicit provisional no-response policy closure after 72 hours, using an audited management command.
-- NLP-based intake priority with full audit history and staff override; category-based owner routing; provisional response/resolution deadlines and overdue visibility.
-- Durable notification outbox with in-app and email delivery, retry backoff, and dead-letter handling.
-- In-app notification bell with live unread badge; email adapter using Django's mail backend.
-- Overdue sweep with three-level escalation chain; idempotent escalation events survive worker restarts.
-- Asset service history with repair records and fault recurrence detection (90-day canonical-aware window).
-- Preventive maintenance schedules with catch-up / skip-missed policies, checklist templates, and recurring occurrence generation.
-- Checklist-based inspections with immutable snapshots, finding tracking, and direct repair work order generation.
-- Shared incident linking with atomic merge, circular reference prevention, and strict deadline/priority reconciliation.
-- Dedicated Maintenance management view for preventive schedules, overdue/upcoming occurrences, and checklist completion.
-- Reconciled period metrics engine with mathematical deduplication ratios, SLA compliance rates, and median durations strictly excluding open cases.
-- Interactive Reports & Analytics management dashboard in React with presets (7d, 30d, 90d, custom), location/category filters, and workload distribution meters.
-- Export engine supporting CSV and JSON formats with an auditable ReportRun ledger, path traversal protection, and a staging worker scheduler.
-- Incident-aware NLP complaint classifier and evaluation suite guaranteeing zero train-test data leakage across duplicate reports.
-- Live hybrid NLP triage combines contextual hazard/service rules with TF-IDF/logistic regression and confidence thresholding. Its priority sets the initial deadlines and critical alerts; each assessment is versioned and visible to staff.
-- Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
+- Role-based complaint intake, assignment, repair tracking, reporter verification, and reopening.
+- Protected photographs, activity history, revision checks, and duplicate incident linking.
+- Hybrid NLP priority assessment with staff overrides and provisional service deadlines.
+- Notification outbox, email delivery, retry handling, and overdue escalation.
+- Asset service history, recurring maintenance schedules, and inspection checklists.
+- Filtered analytics and auditable CSV/JSON exports.
+- Responsive web interface and an Android companion for local-network use.
 
-M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented.
+For a guided assessment covering the complaint journey, role permissions, maintenance, and reports, see the [demonstration and evaluation guide](docs/demo-and-evaluation.md).
 
 ## Provisional workflow policy
 
@@ -182,9 +158,9 @@ deliverables/              Android APK and mobile installation guide
 data/                      Local database, exports, backups, and protected uploads
 ```
 
-Team conventions and review expectations are in [CONTRIBUTING.md](CONTRIBUTING.md). The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), reporting and NLP details are in [docs/reporting-and-nlp.md](docs/reporting-and-nlp.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), the pending usability study protocol is in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the demonstration and evaluation guide is in [docs/demo-and-evaluation.md](docs/demo-and-evaluation.md).
+The technical structure is summarised in [docs/architecture.md](docs/architecture.md), the API/permission contract is in [docs/api-and-permissions.md](docs/api-and-permissions.md), reporting and NLP details are in [docs/reporting-and-nlp.md](docs/reporting-and-nlp.md), staging runbooks are in [docs/staging-and-runbook.md](docs/staging-and-runbook.md), the pending usability study protocol is in [docs/pilot-and-usability-study.md](docs/pilot-and-usability-study.md), and the demonstration and evaluation guide is in [docs/demo-and-evaluation.md](docs/demo-and-evaluation.md).
 
-The core software milestones are implemented. Staging deployment, live campus policy approval, and the supervised pilot still require evidence in the target environment. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are out of scope.
+The core workflow is implemented. Staging deployment, live campus policy approval, and the supervised pilot still require evidence in the target environment. Telemetry ingestion, IoT sensor connectors, and BMS continuous streaming are out of scope.
 
 ## Android app over local Wi-Fi
 

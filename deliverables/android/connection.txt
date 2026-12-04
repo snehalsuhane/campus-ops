@@ -1,7 +1,0 @@
-Current laptop Wi-Fi address: http://10.50.27.118:8002
-
-Connect both phone and laptop to the same Wi-Fi.
-Keep CampusOps running on the laptop, listening on 0.0.0.0:8002.
-Enter this address using Server in the Android app.
-If the Wi-Fi network changes, run bash scripts/start-mobile.sh again to find the new address.
-For Android emulator testing only, the host address is http://10.0.2.2:8002.

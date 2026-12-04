@@ -1,4 +1,4 @@
-"""Stage 6: Complaint Intelligence & NLP Classification Module.
+"""Complaint classification and incident-aware evaluation.
 
 Implements:
 1. Incident-aware dataset splitting (zero train-test leakage for duplicate/merged complaints).

@@ -164,11 +164,11 @@ def detail(request, complaint_id):
     data['history'] = [{'id': a.pk, 'action': a.action, 'actor': person(a.actor), 'note': a.note,
                         'internal': a.internal, 'created_at': a.created_at.isoformat(),
                         'previous_state': a.previous_state, 'new_state': a.new_state} for a in actions]
-    # Sprint A: include full priority decision history for staff.
+    # include full priority decision history for staff.
     if is_staff_view:
         pds = order.priority_decisions.select_related('actor').all()
         data['priority_history'] = [_priority_decision_dict(pd) for pd in pds]
-        # Sprint D: include escalation log for coordinators/managers.
+        # include escalation log for coordinators/managers.
         if role(request.user) in ['coordinator', 'administrator']:
             escs = order.escalation_events.order_by('created_at').all()
             data['escalation_log'] = [
@@ -215,14 +215,14 @@ def dashboard(request):
     critical = open_query.annotate(
         latest_priority=latest_priority
     ).filter(latest_priority='critical').count()
-    # M4 Sprint B: upcoming maintenance count
+    # upcoming maintenance count
     from .models import MaintenanceOccurrence
     upcoming_maintenance = MaintenanceOccurrence.objects.filter(
         due_date__lte=timezone.localdate() + datetime.timedelta(days=30),
         status__in=['pending', 'generated'],
     ).count()
 
-    # M4 Sprint E: recurring assets
+    # recurring assets
     recurring_assets = []
     if role(request.user) not in ['reporter']:
         for asset in Asset.objects.filter(is_active=True).select_related('location')[:100]:
@@ -256,7 +256,7 @@ def dashboard(request):
 
 
 # ---------------------------------------------------------------------------
-# Sprint B: Notifications API
+# Notifications API
 # ---------------------------------------------------------------------------
 
 @api
@@ -340,7 +340,7 @@ def notifications_mark_all_read(request):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint A: Asset service history
+# Asset service history
 # ---------------------------------------------------------------------------
 
 @api
@@ -352,7 +352,7 @@ def asset_history_view(request, asset_id):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint B: Maintenance schedules & occurrences
+# Maintenance schedules & occurrences
 # ---------------------------------------------------------------------------
 
 @api
@@ -529,7 +529,7 @@ def maintenance_skip(request, occurrence_id):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint D: Shared incident linking & incident detail
+# Shared incident linking & incident detail
 # ---------------------------------------------------------------------------
 
 @api
@@ -617,7 +617,7 @@ def incident_link(request, incident_id):
 
 
 # ---------------------------------------------------------------------------
-# M5: Management Analytics, Metrics, and Export Views
+# Management Analytics, Metrics, and Export Views
 # ---------------------------------------------------------------------------
 
 @api

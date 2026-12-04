@@ -1,32 +1,9 @@
-"""Sprint B/C/D: Outbox processor and overdue sweep.
-M4: Maintenance occurrence generation.
+"""Notification delivery, overdue sweeps, maintenance, and scheduled reports.
 
-These functions are designed to be called:
-  - By Celery tasks (when Celery is configured).
-  - By management commands (for local dev without a broker).
-  - Directly in tests.
-
-No Celery import at module level so the app runs without a broker installed.
-
-Celery wiring (add to settings.py when Celery is introduced):
-    CELERY_BEAT_SCHEDULE = {
-        'process-outbox': {
-            'task': 'automation.tasks.process_outbox',
-            'schedule': 60,   # every 60 seconds
-        },
-        'sweep-overdue': {
-            'task': 'automation.tasks.sweep_overdue',
-            'schedule': 300,  # every 5 minutes
-        },
-        'generate-maintenance': {
-            'task': 'automation.tasks.generate_maintenance_occurrences',
-            'schedule': 3600,  # every hour
-        },
-        'generate-scheduled-reports': {
-            'task': 'automation.tasks.generate_scheduled_reports',
-            'schedule': 86400,  # daily check
-        },
-    }
+The single-process scheduler in automation.worker calls these functions once
+per cycle, then waits 60 seconds. Management commands also support one-off runs;
+run_mobile_notifications processes the local mobile feed separately.
+No external task broker is required.
 """
 import logging
 from datetime import timedelta
@@ -44,7 +21,7 @@ from operations.services import _make_event_key, _queue_event_for_recipients
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Retry policy (Sprint C)
+# Retry policy
 # ---------------------------------------------------------------------------
 MAX_ATTEMPTS_NORMAL = 5
 MAX_ATTEMPTS_CRITICAL = 10
@@ -56,7 +33,7 @@ def _next_retry_delay(attempts: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Sprint B/C: Outbox processor
+# Outbox processor
 # ---------------------------------------------------------------------------
 
 def process_outbox(batch_size: int = 50, channels=None) -> dict:
@@ -187,13 +164,13 @@ def _handle_delivery_failure(item: NotificationOutbox, error: str, now) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sprint D: Overdue sweep — idempotent escalation events
+# Overdue sweep — idempotent escalation events
 # ---------------------------------------------------------------------------
 
 def sweep_overdue() -> dict:
     """Find overdue work orders and generate idempotent escalation events.
 
-    Runs every 5 minutes (via Celery beat or management command).
+    Called each staging worker cycle or through the sweep_overdue command.
     Safe to restart: the unique EscalationEvent.event_key prevents duplicates.
 
     Returns counts: {'ack_escalations': N, 'resolution_escalations': N}.
@@ -369,7 +346,7 @@ def _escalation_contacts(order: WorkOrder, level: int):
 
 
 # ---------------------------------------------------------------------------
-# M4: Maintenance occurrence generation
+# Maintenance occurrence generation
 # ---------------------------------------------------------------------------
 
 def generate_maintenance_occurrences() -> dict:
@@ -497,13 +474,13 @@ def generate_maintenance_occurrences() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# M5: Scheduled periodic report generation
+# Scheduled periodic report generation
 # ---------------------------------------------------------------------------
 
 def generate_scheduled_reports() -> dict:
     """Generate periodic management reports (e.g. weekly operational or monthly service).
 
-    Can be triggered via Celery Beat, cron, or direct invocation.
+    Called each staging worker cycle; period checks prevent duplicate schedules.
     Uses the first active coordinator or administrator as the system requester.
     Returns: {'reports_generated': N, 'errors': N, 'run_ids': [...]}
     """

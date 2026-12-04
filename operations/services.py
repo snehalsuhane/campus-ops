@@ -170,7 +170,7 @@ def prepare_photo(photo):
 
 
 # ---------------------------------------------------------------------------
-# Sprint B: Transactional notification outbox
+# Transactional notification outbox
 # ---------------------------------------------------------------------------
 
 def _make_event_key(work_order_id, event_type, recipient_id, channel):
@@ -310,7 +310,7 @@ def submit_complaint(user, data, key, photo=None):
             resolution_due=now + timedelta(hours=hours[1]),
             deadline_policy_version=POLICY_VERSION,
         )
-        # Sprint A: create the first (immutable) PriorityDecision row.
+        # create the first (immutable) PriorityDecision row.
         PriorityDecision.objects.create(
             work_order=order,
             priority=priority,
@@ -328,14 +328,14 @@ def submit_complaint(user, data, key, photo=None):
             ActionLog.objects.create(work_order=order, actor=user, action='assigned',
                                      previous_state='submitted', new_state='assigned',
                                      note=f'Routed to {owner.get_full_name()} using the pilot responsibility map.')
-            # Sprint B: queue assignment notification for the owner.
+            # queue assignment notification for the owner.
             _queue_event_for_recipients(
                 order, 'WORK_ORDER_ASSIGNED', [owner], ['inapp', 'email'],
                 payload={'title': title, 'reference': complaint.reference, 'event_id': 'submitted'},
                 complaint_ref=complaint.reference,
                 is_critical=(priority == 'critical'),
             )
-        # Sprint B: critical alert notification to coordinator/admin as well.
+        # critical alert notification to coordinator/admin as well.
         if priority == 'critical':
             coordinators = list(
                 get_user_model().objects.filter(
@@ -376,7 +376,7 @@ def apply_action(user, complaint, data):
         internal = data.get('internal', False)
 
         # ----------------------------------------------------------------
-        # Sprint A: change_priority action — immutable override history
+        # change_priority action — immutable override history
         # ----------------------------------------------------------------
         if action == 'change_priority':
             if current_role not in ['engineer', 'coordinator', 'administrator']:
@@ -456,7 +456,7 @@ def apply_action(user, complaint, data):
                 order.state = 'assigned' if order.assignee_id else 'submitted'
                 order.acknowledged_at = order.resolved_at = order.closed_at = None
                 note = f'Reopened: {note}'
-                # Sprint B: notify assignee of reopening.
+                # notify assignee of reopening.
                 if order.assignee:
                     _queue_event_for_recipients(
                         order, 'WORK_ORDER_REOPENED', [order.assignee], ['inapp'],
@@ -479,7 +479,7 @@ def apply_action(user, complaint, data):
             order.assignee, order.state = target, 'assigned'
             order.acknowledged_at = None
             note = f'Assigned to {target.get_full_name()}: {note}'
-            # Sprint B: notify new assignee.
+            # notify new assignee.
             _queue_event_for_recipients(
                 order, 'WORK_ORDER_ASSIGNED', [target], ['inapp', 'email'],
                 payload={'reference': complaint.reference, 'title': complaint.title},
@@ -508,7 +508,7 @@ def apply_action(user, complaint, data):
                     order.acknowledged_at = now
                 if action == 'resolve':
                     order.resolved_at = now
-                    # Sprint B: notify reporter that resolution is awaiting verification.
+                    # notify reporter that resolution is awaiting verification.
                     reporter_user = complaint.reporter
                     _queue_event_for_recipients(
                         order, 'RESOLUTION_REQUESTED', [reporter_user], ['inapp', 'email'],
@@ -547,7 +547,7 @@ def apply_action(user, complaint, data):
 def close_unverified(actor, now=None):
     """Explicitly invoked local policy: close after 72h without verification.
 
-    Later milestones will schedule this operation through a reliable worker.
+    Run through the close_unverified management command; not scheduled by the worker.
     """
     if role(actor) not in ['coordinator', 'administrator'] or not actor.is_active:
         raise ApiError('An active coordinator or administrator must run policy closure.', 403)
@@ -569,7 +569,7 @@ def close_unverified(actor, now=None):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint A: Asset service history
+# Asset service history
 # ---------------------------------------------------------------------------
 
 def asset_history(asset_id, user):
@@ -628,7 +628,7 @@ def asset_history(asset_id, user):
             'created_at': order.incident.created_at.isoformat(),
         })
 
-    # Sprint E: recurrence flag
+    # recurrence flag
     recurrence_flag, recent_count = _recurrence_flag(asset_id)
 
     return {
@@ -649,7 +649,7 @@ def asset_history(asset_id, user):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint E: Recurrence detection
+# Recurrence detection
 # ---------------------------------------------------------------------------
 
 def _recurrence_flag(asset_id, window_days=90, threshold=3):
@@ -678,7 +678,7 @@ def _recurrence_flag(asset_id, window_days=90, threshold=3):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint B: Maintenance schedule management
+# Maintenance schedule management
 # ---------------------------------------------------------------------------
 
 def create_maintenance_schedule(user, data):
@@ -794,7 +794,7 @@ def _occurrence_dict(occ):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint C: Checklist submission and findings
+# Checklist submission and findings
 # ---------------------------------------------------------------------------
 
 def submit_checklist(user, occurrence_id, data):
@@ -942,7 +942,7 @@ def create_maintenance_finding(user, checklist_result_id, data):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint D: Shared incident linking
+# Shared incident linking
 # ---------------------------------------------------------------------------
 
 def _resolve_canonical(incident):
@@ -1109,7 +1109,7 @@ def link_incidents(actor, canonical_incident_id, merge_incident_id, reason):
 
 
 # ---------------------------------------------------------------------------
-# M5: Management analytics and reconciled period metrics
+# Management analytics and reconciled period metrics
 # ---------------------------------------------------------------------------
 
 def descendants_and_self(location_id):

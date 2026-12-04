@@ -73,7 +73,7 @@ class Asset(models.Model):
     code = models.CharField(max_length=40, unique=True)
     category = models.CharField(max_length=20, choices=CATEGORIES)
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name='assets')
-    # M4 Sprint 0: extended asset metadata
+    # extended asset metadata
     manufacturer = models.CharField(max_length=100, blank=True)
     model_number = models.CharField(max_length=80, blank=True)
     installed_at = models.DateField(null=True, blank=True)
@@ -97,7 +97,7 @@ class ResponsibilityMapping(models.Model):
 
 class Incident(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
-    # M4 Sprint D: canonical incident for shared-incident linking.
+    # canonical incident for shared-incident linking.
     # When canonical is set, this incident's work order has been merged into
     # the canonical incident's work order. All complaints are retained.
     canonical = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT,
@@ -146,14 +146,14 @@ class WorkOrder(models.Model):
     acknowledgement_due = models.DateTimeField()
     resolution_due = models.DateTimeField()
     deadline_policy_version = models.CharField(max_length=20, default='prototype-v1')
-    # M4 Sprint 0: direct asset link so maintenance WOs appear in asset history.
+    # direct asset link so maintenance WOs appear in asset history.
     asset = models.ForeignKey(Asset, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name='work_orders',
                               help_text='Populated for maintenance WOs; complaint WOs inherit via Complaint.asset.')
-    # M4 Sprint 0: root cause recorded when marking resolved.
+    # root cause recorded when marking resolved.
     root_cause = models.TextField(blank=True,
                                   help_text='Technician description of why the fault occurred.')
-    # M4 Sprint D: incident-merge link. Set when this WO is absorbed into another.
+    # incident-merge link. Set when this WO is absorbed into another.
     merged_into = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name='merged_orders',
                                     help_text='Points to the canonical WO when this one is merged.')
@@ -180,7 +180,7 @@ class WorkOrder(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# Sprint A: Immutable priority decision history
+# Immutable priority decision history
 # ---------------------------------------------------------------------------
 
 class PriorityDecision(models.Model):
@@ -216,7 +216,7 @@ class PriorityDecision(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# Sprint B/C/D: Notification infrastructure
+# Notification infrastructure
 # ---------------------------------------------------------------------------
 
 class NotificationOutbox(models.Model):
@@ -339,7 +339,7 @@ class Attachment(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint B: Planned maintenance schedules and occurrences
+# Planned maintenance schedules and occurrences
 # ---------------------------------------------------------------------------
 
 GENERATION_POLICIES = [
@@ -438,7 +438,7 @@ class MaintenanceOccurrence(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint C: Checklist results and maintenance findings
+# Checklist results and maintenance findings
 # ---------------------------------------------------------------------------
 
 class ChecklistResult(models.Model):
@@ -506,7 +506,7 @@ class MaintenanceFinding(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# M4 Sprint D: Shared incident linking
+# Shared incident linking
 # ---------------------------------------------------------------------------
 
 class IncidentLink(models.Model):
@@ -548,7 +548,7 @@ class IncidentLink(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# M5: Asynchronous report generation and data exports
+# Asynchronous report generation and data exports
 # ---------------------------------------------------------------------------
 
 class ReportRun(models.Model):

@@ -1,6 +1,6 @@
 """management/commands/process_outbox.py
 
-Run the notification outbox processor once (for local dev without Celery).
+Run the notification outbox processor once.
 
 Usage:
     python manage.py process_outbox

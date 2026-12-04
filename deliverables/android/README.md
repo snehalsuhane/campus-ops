@@ -22,7 +22,7 @@ Connect the phone and laptop to the same Wi-Fi. Alternatively, connect the lapto
 4. Sign in with an existing CampusOps evaluation account. Account instructions are in the root README.
 5. Use **Server** in the app toolbar whenever the laptop address changes. **Reload** reconnects to the saved address. Android Back closes an open complaint dialog, navigates WebView history, or exits the app.
 
-For the current laptop connection, see `connection.txt`. Network addresses can change, so the startup script remains the source of truth.
+Network addresses can change; use the address printed by the startup script for the current connection.
 
 Try the address in the phone's Chrome browser first if connection fails. If Chrome cannot reach it, check the running laptop server, firewall, Wi-Fi isolation, and address before retrying the app.
 

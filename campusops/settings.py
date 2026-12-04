@@ -77,7 +77,7 @@ if os.environ.get('DJANGO_BEHIND_HTTPS_PROXY') == '1':
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # ---------------------------------------------------------------------------
-# Sprint C: Email configuration
+# Email configuration
 # ---------------------------------------------------------------------------
 # Dev: emails are printed to the console (no SMTP required).
 # Prod: set EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend

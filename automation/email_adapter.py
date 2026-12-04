@@ -1,4 +1,4 @@
-"""Sprint C: Email adapter — wraps Django's send_mail.
+"""Email adapter — wraps Django's send_mail.
 
 This module is called only by the outbox processor (tasks.py).
 Workflow code NEVER calls this directly; it only writes to NotificationOutbox.

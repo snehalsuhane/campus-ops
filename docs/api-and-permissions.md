@@ -63,7 +63,7 @@ Access to `/api/reports/metrics`, `/api/reports/runs`, and report downloads is s
 - **Path Traversal Protection**: Export downloads strictly enforce canonical path verification using `os.path.realpath()`. Any requested file path residing outside `<BASE_DIR>/data/exports/` is unconditionally rejected with `403 Forbidden`.
 - **Download Header Hardening**: File responses include `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-cache, no-store, must-revalidate`, and sanitized filenames stripping special or newline characters.
 
-## Machine Learning & Hybrid Triage (Stage 6)
+## Machine Learning & Hybrid Triage
 
 Live complaint intake uses `operations/nlp_live.py`: a hybrid of contextual domain rules and scikit-learn TF-IDF/logistic regression. Its assessed priority sets the initial immutable priority decision, acknowledgement/resolution deadlines, and critical alert outbox events. The stored `nlp_suggestion` field retains its name for compatibility and records the intake assessment, including decision sources, version and uncalibrated model scores. Staff see this separately from later audited overrides. The reporter-selected category still controls routing.
 

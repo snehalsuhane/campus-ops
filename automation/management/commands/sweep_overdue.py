@@ -1,6 +1,6 @@
 """management/commands/sweep_overdue.py
 
-Run the overdue escalation sweep once (for local dev without Celery beat).
+Run the overdue escalation sweep once.
 
 Usage:
     python manage.py sweep_overdue

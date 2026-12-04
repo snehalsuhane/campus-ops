@@ -944,7 +944,7 @@ class M4MaintenanceAndLinkingTests(TestCase):
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
 class Sprint5ENLPTests(TestCase):
-    """Stage 6: Unit tests for incident-aware splitting, NLP classifier, and hybrid triage gate."""
+    """Unit tests for incident-aware splitting, NLP classifier, and hybrid triage gate."""
 
     def test_incident_aware_split_no_leakage(self):
         from operations.classifier import ComplaintRecord, incident_aware_split
