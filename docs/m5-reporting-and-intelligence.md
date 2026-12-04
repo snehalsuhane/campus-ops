@@ -183,7 +183,7 @@ $$\text{Leakage Count} = 0$$
 ## 6. Verification and Command Reference
 
 ### 6.1 Test Suite
-The full `scripts/check.sh` run on 30 November 2026 found 69 backend tests, with 2 PostgreSQL-only tests skipped under SQLite; the frontend build passed. The named test classes below cover this document's features:
+The full `scripts/check.sh` run on 4 December 2026 found 89 backend tests, with 2 PostgreSQL-only tests skipped under SQLite; the frontend build passed. The named test classes below cover this document's features:
 * `Sprint5AMetricsTests`: Mathematical validation of medians, SLA denominators, deduplication ratios.
 * `Sprint5BReportingTests`: REST endpoints, ReportRun lifecycle, path traversal rejection, scheduled task generation.
 * `Sprint5ENLPTests`: Incident grouping, TF-IDF vectorizer, keyword override, and evaluation review flag.

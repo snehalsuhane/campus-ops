@@ -49,4 +49,4 @@ Copy the resulting archive to controlled storage outside the container/volume. T
 
 ## Release gates
 
-Before a campus pilot, record the results of: fresh Compose startup, HTTPS login and session cookies, protected upload access, complaint journey across roles, critical notification email and retries, worker restart, report export, PostgreSQL concurrency tests, backup/restore including a photo, and a supervised five-role usability walkthrough. Record evidence in `docs/verification.md`. Provisional emergency and SLA rules require facilities-team approval before live operation.
+Before a campus pilot, record the results of: fresh Compose startup, HTTPS login and session cookies, protected upload access, complaint journey across roles, critical notification email and retries, worker restart, report export, PostgreSQL concurrency tests, backup/restore including a photo, and a supervised five-role usability walkthrough. Provisional emergency and SLA rules require facilities-team approval before live operation.

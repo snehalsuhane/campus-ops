@@ -1,6 +1,6 @@
 # CampusOps demonstration and evaluation status
 
-**Status: local prototype under verification (30 November 2026).** This guide uses the seeded demo accounts and campus locations. The local automated suite passed on 30 November; staging, a supervised campus pilot, and policy approval remain pending.
+**Status: local prototype under verification (4 December 2026).** This guide uses the seeded demo accounts and campus locations. The local automated suite passed on 4 December; staging, a supervised campus pilot, and policy approval remain pending.
 
 ## Demonstration setup
 
@@ -27,4 +27,4 @@
 
 ## Release decision
 
-This repository can demonstrate the core workflow locally. Institutional use remains conditional on a configured category ownership roster, approved emergency/SLA policies, HTTPS and account provisioning, a successful staging deployment and backup restore drill, and a real supervised pilot. Record the date, environment, commands, results, and evidence artifacts for each gate in `docs/verification.md`.
+This repository can demonstrate the core workflow locally. Institutional use remains conditional on a configured category ownership roster, approved emergency/SLA policies, HTTPS and account provisioning, a successful staging deployment and backup restore drill, and a real supervised pilot. Record the date, environment, commands, results, and evidence artifacts for each gate before live rollout.

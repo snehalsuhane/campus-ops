@@ -34,7 +34,7 @@ The staging runtime uses Django WSGI through Gunicorn and the scheduler in `auto
 | `operations/views.py` | HTTP parsing, scoped queries, JSON responses, and path-traversal-hardened file streaming. |
 | `operations/management/commands/` | Idempotent demo seed, policy closure, maintenance generation, period reports, and NLP evaluation. |
 | `automation/tasks.py` | Outbox processor, overdue escalation sweep, maintenance occurrence generator, and scheduled report tasks. |
-| `operations/tests.py` | Backend workflow, security, resilience, and NLP tests. The full operations suite ran 69 tests on 30 November 2026, with 2 PostgreSQL-only tests skipped under SQLite. |
+| `operations/tests.py` | Backend workflow, security, resilience, and NLP tests. The full operations suite ran 89 tests on 4 December 2026, with 2 PostgreSQL-only tests skipped under SQLite. |
 | `operations/test_concurrency.py` | PostgreSQL-only simultaneous-request behavior. |
 | `frontend/src/` | Responsive role-based interface, maintenance calendar, and management reports dashboard. |
 | `scripts/` | Portable setup, start, check, coordinated backup/restore, verification drill, PostgreSQL, and browser helpers. |
@@ -46,7 +46,7 @@ Creating a complaint opens an incident and one work order in a single transactio
 
 Every workflow mutation checks role, location/category scope, current state, and revision. The transition and its `ActionLog` commit together. Reporter-safe timelines exclude internal notes. Photographs are decoded, constrained, re-encoded, and served only after complaint-level authorization.
 
-The API and state-transition details are in `docs/api-and-permissions.md`. Implemented milestones are in `docs/milestones.md`. Detailed specifications for M5 reporting and Stage 6 NLP are in `docs/m5-reporting-and-intelligence.md`. Staging runbooks and disaster recovery procedures are in `docs/staging-and-runbook.md`. The pending usability study protocol is in `docs/pilot-and-usability-study.md`. The final demonstration guide and capstone evaluation report are in `docs/final-release-and-btp-evaluation.md`.
+The API and state-transition details are in `docs/api-and-permissions.md`. Detailed specifications for M5 reporting and Stage 6 NLP are in `docs/m5-reporting-and-intelligence.md`. Staging runbooks and disaster recovery procedures are in `docs/staging-and-runbook.md`. The pending usability study protocol is in `docs/pilot-and-usability-study.md`. The final demonstration guide and capstone evaluation report are in `docs/final-release-and-btp-evaluation.md`.
 
 ## Data and deployment boundaries
 

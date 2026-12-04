@@ -71,7 +71,7 @@ To demonstrate technician handover, use **Assign / reassign** as an engineer/coo
 - Live hybrid NLP triage combines contextual hazard/service rules with TF-IDF/logistic regression and confidence thresholding. Its priority sets the initial deadlines and critical alerts; each assessment is versioned and visible to staff.
 - Idempotent demonstration configuration and migrations. PostgreSQL connection support and local container configuration are provided.
 
-M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented. The detailed checklist and evidence are in [docs/milestones.md](docs/milestones.md).
+M1 (application foundation), M2 (complete complaint journey), M3 (triage, notifications, and escalation), M4 (equipment history, maintenance, and incident linking), M5 (reconciled period metrics, reports, and exports), and Stage 6 (NLP intelligence extension) are implemented.
 
 ## Provisional workflow policy
 
